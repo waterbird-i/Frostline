@@ -1,4 +1,7 @@
 import { STYLES, drawFolderIcon, renderIconSet } from './folderArt.js';
+import { words, formatInterval, formatCountdown, formatResumeTime, restoreMessage, weatherStatus } from './labels.mjs';
+
+import { compendium } from './compendium.js';
 
 const api = window.frost;
 const $ = (s, el = document) => el.querySelector(s);
@@ -50,6 +53,7 @@ function skyAnimation(canvas, count, opts = {}) {
   requestAnimationFrame(loop);
   return { burst: () => { burst = 1.2; } };
 }
+const book = compendium();
 const sky = skyAnimation($('#sky'), 46);
 const heroSky = skyAnimation($('.hero .tile-sky'), 26, { big: 1.3 });
 
@@ -63,23 +67,39 @@ function moveInk() {
 }
 tabs.forEach((b, idx) => b.addEventListener('click', () => {
   const cur = tabs.findIndex((x) => x.classList.contains('on'));
-  tabs.forEach((x) => x.classList.toggle('on', x === b));
+  tabs.forEach((x) => setSelected(x, x === b));
   $$('.view').forEach((v, i) => {
     v.classList.toggle('on', i === idx);
+    v.inert = i !== idx;
     v.classList.toggle('left', i < idx);
   });
   if (cur !== idx) moveInk();
+  book.show(b.dataset.tab === 'book');
   if (b.dataset.tab === 'folders') refreshFolders();
 }));
 requestAnimationFrame(moveInk);
+$('#open-book').addEventListener('click', () => {
+  $('[data-tab=book]').click();
+  $('.characters .on').focus();
+});
 
 // ------------------------------------------------------------------ labels
-const words = {
-  snowfall: (v) => (v < 0.02 ? 'Off' : v < 0.25 ? 'Flurries' : v < 0.5 ? 'Steady' : v < 0.75 ? 'Heavy' : 'Whiteout'),
-  accumulation: (v) => (v < 0.25 ? 'Slow' : v < 0.6 ? 'Natural' : v < 0.85 ? 'Fast' : 'Avalanche'),
-  wind: (v) => (v < 0.1 ? 'Calm' : v < 0.4 ? 'Breezy' : v < 0.7 ? 'Gusty' : 'Stormy'),
-};
-const fmtMin = (m) => (m < 60 ? `${m} min` : m % 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m / 60} hour${m > 60 ? 's' : ''}`);
+function setSelected(button, selected) {
+  button.classList.toggle('on', selected);
+  button.setAttribute('aria-pressed', String(selected));
+}
+
+function showSnooze(open) {
+  const sheet = $('#snooze-sheet');
+  sheet.classList.toggle('open', open);
+  sheet.inert = !open;
+  $('[data-act=snooze]').setAttribute('aria-expanded', String(open));
+}
+
+function setRangeLabel(input, key, text) {
+  $('#lv-' + key).textContent = text;
+  input.setAttribute('aria-valuetext', text);
+}
 
 function paintRange(r) {
   const p = ((r.value - r.min) / (r.max - r.min)) * 100;
@@ -89,66 +109,74 @@ function paintRange(r) {
 // ------------------------------------------------------------------ bind settings
 function render() {
   $('#enabled').checked = !!settings.enabled;
+  $('#throw').disabled = !settings.dodo;
+  settings.dodoCharacter = settings.dodoCharacter === 'bird' ? 'bird' : 'dodo';
+  book.render(settings.dodoCharacter, settings.dodo);
+  $('#play-tip').textContent = settings.cursorInteraction
+    ? '慢划积雪滚雪球，快划扫雪。拖动三颗雪球叠成雪人。'
+    : '在「设置」里打开「用鼠标拨雪」，就能滚雪球、堆雪人。';
   $$('input[type=range][data-set]').forEach((r) => {
     const k = r.dataset.set;
     if (document.activeElement !== r) r.value = settings[k];
     paintRange(r);
-    const lv = $('#lv-' + k);
-    if (lv) lv.textContent = words[k](+r.value);
+    setRangeLabel(r, k, words[k](+r.value));
   });
   const pi = $('#plow-interval');
   let idx = PLOW_STEPS.indexOf(settings.plowIntervalMin);
   if (idx < 0) idx = 3;
   if (document.activeElement !== pi) pi.value = idx;
   paintRange(pi);
-  $('#lv-plow').textContent = fmtMin(PLOW_STEPS[+pi.value]);
+  setRangeLabel(pi, 'plow', formatInterval(PLOW_STEPS[+pi.value]));
   $$('input[type=checkbox][data-set]').forEach((c) => { c.checked = !!settings[c.dataset.set]; });
   $$('.seg[data-seg]').forEach((seg) => {
     const k = seg.dataset.seg;
-    $$('button', seg).forEach((b) => b.classList.toggle('on', String(settings[k]) === b.dataset.v));
+    $$('button', seg).forEach((b) => setSelected(b, String(settings[k]) === b.dataset.v));
   });
-  $('#q-hint').textContent = { high: 'Full refresh rate', balanced: '60 fps', battery: '30 fps, lighter snow' }[settings.quality] || '';
+  $('#q-hint').textContent = { high: '跟随屏幕刷新率', balanced: '每秒 60 帧', battery: '每秒 30 帧，雪花较少' }[settings.quality] || '';
   // snooze
   const snoozing = runtime.snoozedUntil > Date.now();
   const sheet = $('#snooze-sheet');
   sheet.classList.toggle('snoozing', snoozing);
   if (snoozing) {
-    sheet.classList.add('open');
-    const until = new Date(runtime.snoozedUntil);
-    $('#snooze-title').textContent = `Snoozing until ${until.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}${until.getDate() !== new Date().getDate() ? ' tomorrow' : ''}`;
+    showSnooze(true);
   } else {
-    $('#snooze-title').textContent = 'Snooze the snow for…';
+    $('#snooze-title').textContent = '暂停降雪多久？';
   }
   $('[data-act=snooze]').classList.toggle('snoozed', snoozing);
-  $('#snooze-sub').textContent = snoozing ? 'Snoozing…' : 'Pause for a while';
-  renderStatus();
+  $('#snooze-sub').textContent = snoozing ? '暂停中…' : '选择暂停时长';
+  if (stats) renderStats();
+  else renderStatus();
 }
 
 function renderStatus() {
   const s = $('#status');
   let text;
-  if (!settings.enabled) text = 'Snow is switched off';
-  else if (runtime.snoozedUntil > Date.now()) text = 'Snoozing – your windows are clear';
+  if (!settings.enabled) text = '降雪已关闭';
+  else if (runtime.snoozedUntil > Date.now()) text = '降雪已暂停';
   else {
-    const f = stats ? stats.flakes : 0;
-    const mood = f > 1800 ? 'Blizzard!' : f > 700 ? 'Heavy snowfall' : f > 120 ? 'Snowing softly' : f > 0 ? 'A few flurries' : 'Quiet, crisp air';
-    const depth = stats ? stats.maxDepth / 10 : 0;
-    text = depth > 0.2 ? `${mood} · ${depth.toFixed(1)} cm on your desk` : mood;
+    text = weatherStatus(stats?.flakes || 0, (stats?.maxDepth || 0) / 10);
   }
   if (s.textContent !== text) s.textContent = text;
+  // 面板跨夜保持打开时，「明天」也要及时变为「今天」。
+  if (runtime.snoozedUntil > Date.now()) {
+    const title = $('#snooze-title');
+    const resume = formatResumeTime(runtime.snoozedUntil);
+    if (title.textContent !== resume) title.textContent = resume;
+  }
 }
 
 function renderStats() {
   if (!stats) return;
-  const depth = (stats.maxDepth / 10).toFixed(1);
-  $('#st-depth').innerHTML = `${depth}<small> cm</small>`;
-  $('#st-flakes').textContent = stats.flakes > 999 ? (stats.flakes / 1000).toFixed(1) + 'k' : String(stats.flakes);
+  // 雪景暂停后不再发送统计数据，避免一直显示暂停前的雪花数。
+  const active = settings.enabled && !(runtime.snoozedUntil > Date.now());
+  const depth = (active ? stats.maxDepth / 10 : 0).toFixed(1);
+  $('#st-depth').innerHTML = `${depth}<small> 厘米</small>`;
+  $('#st-flakes').textContent = active ? stats.flakes.toLocaleString('zh-CN') : '0';
   const next = runtime.nextPlowAt - Date.now();
   let p = '—';
-  if (stats.plows > 0) p = 'Plowing!';
-  else if (settings.enabled && !(runtime.snoozedUntil > Date.now()) && next > 0) {
-    const m = Math.floor(next / 60000), s2 = Math.floor((next % 60000) / 1000);
-    p = m >= 60 ? `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m` : `${m}:${String(s2).padStart(2, '0')}`;
+  if (active && stats.plows > 0) p = '清雪中';
+  else if (active && next > 0) {
+    p = formatCountdown(next);
   }
   $('#st-plow').textContent = p;
   renderStatus();
@@ -160,20 +188,21 @@ $$('input[type=range][data-set]').forEach((r) => {
   r.addEventListener('input', () => {
     paintRange(r);
     settings[r.dataset.set] = +r.value;
-    $('#lv-' + r.dataset.set).textContent = words[r.dataset.set](+r.value);
+    setRangeLabel(r, r.dataset.set, words[r.dataset.set](+r.value));
     api.set(r.dataset.set, +r.value);
   });
 });
 $('#plow-interval').addEventListener('input', (e) => {
   paintRange(e.target);
   const m = PLOW_STEPS[+e.target.value];
-  $('#lv-plow').textContent = fmtMin(m);
+  setRangeLabel(e.target, 'plow', formatInterval(m));
   settings.plowIntervalMin = m;
   api.set('plowIntervalMin', m);
 });
 $$('input[type=checkbox][data-set]').forEach((c) => c.addEventListener('change', () => {
   settings[c.dataset.set] = c.checked;
   api.set(c.dataset.set, c.checked);
+  render();
 }));
 $$('.seg[data-seg]').forEach((seg) => $$('button', seg).forEach((b) => b.addEventListener('click', () => {
   const k = seg.dataset.seg;
@@ -189,19 +218,19 @@ $$('[data-act]').forEach((b) => b.addEventListener('click', () => {
   const act = b.dataset.act;
   pulse(b);
   if (act === 'snooze') {
-    $('#snooze-sheet').classList.toggle('open');
+    showSnooze($('#snooze-sheet').inert);
     return;
   }
-  if (act === 'bury') { sky.burst(); heroSky.burst(); toast('Here it comes… ❄️'); }
-  if (act === 'plow') toast('The plow is on its way 🚜');
-  if (act === 'clear') toast('Melting it all away ✨');
+  if (act === 'bury') { sky.burst(); heroSky.burst(); toast('暴风雪来啦！ ❄️'); }
+  if (act === 'plow') toast('铲雪车出发了 🚜');
+  if (act === 'clear') toast('积雪正在融化 ✨');
   api.action(act);
 }));
 $$('#snooze-opts button').forEach((b) => b.addEventListener('click', () => {
   api.action('snooze', b.dataset.min === 'tomorrow' ? 'tomorrow' : +b.dataset.min);
-  toast(b.dataset.min === 'tomorrow' ? 'Sleep tight – see you tomorrow 🌙' : `Snoozing for ${b.textContent} 🌙`);
+  toast(b.dataset.min === 'tomorrow' ? '明早 8 点再见 🌙' : `暂停降雪 ${b.textContent} 🌙`);
 }));
-$('#wake').addEventListener('click', () => { api.action('wake'); $('#snooze-sheet').classList.remove('open'); toast('Good morning! ❄️'); });
+$('#wake').addEventListener('click', () => { api.action('wake'); showSnooze(false); toast('已结束暂停 ❄️'); });
 $('#quit').addEventListener('click', () => api.quit());
 
 let toastT = 0;
@@ -227,7 +256,8 @@ function buildStyles() {
   wrap.innerHTML = '';
   for (const s of STYLES) {
     const b = document.createElement('button');
-    b.className = 'style' + (s.id === styleId ? ' on' : '');
+    b.className = 'style';
+    setSelected(b, s.id === styleId);
     b.appendChild(iconCanvas(s.id, 62));
     const label = document.createElement('span');
     label.textContent = s.name;
@@ -235,21 +265,27 @@ function buildStyles() {
     b.addEventListener('click', () => {
       styleId = s.id;
       localStorage.setItem('frost.style', styleId);
-      $$('.style').forEach((x) => x.classList.toggle('on', x === b));
+      $$('.style').forEach((x) => setSelected(x, x === b));
     });
     wrap.appendChild(b);
   }
 }
 
 async function refreshFolders() {
-  const items = await api.folders.list();
+  let items;
+  try {
+    items = await api.folders.list();
+  } catch {
+    toast('无法读取文件夹列表，请稍后重试。');
+    return;
+  }
   const ul = $('#folder-list');
   ul.innerHTML = '';
   $('#restore-all').style.visibility = items.length ? 'visible' : 'hidden';
   if (!items.length) {
     const li = document.createElement('li');
     li.className = 'empty';
-    li.textContent = 'No decorated folders yet.';
+    li.textContent = '还没有更换过文件夹图标。';
     ul.appendChild(li);
     return;
   }
@@ -263,15 +299,21 @@ async function refreshFolders() {
     b.textContent = it.name;
     const sm = document.createElement('small');
     // LRM marks keep the slashes in place while the rtl trick ellipsizes from the left
-    sm.textContent = it.exists ? '\u200E' + it.path + '\u200E' : 'Folder not found – restore to forget it';
+    sm.textContent = it.exists ? '\u200E' + it.path + '\u200E' : '找不到文件夹，可移除此记录';
     meta.append(b, sm);
     const btn = document.createElement('button');
     btn.className = 'restore';
-    btn.innerHTML = '<svg><use href="#i-undo"/></svg>Restore';
+    const action = it.exists ? '还原' : '移除记录';
+    btn.innerHTML = '<svg aria-hidden="true"><use href="#i-undo"/></svg>' + action;
+    btn.setAttribute('aria-label', it.exists ? `还原“${it.name}”的图标` : `移除“${it.name}”的记录`);
     btn.addEventListener('click', async () => {
       li.classList.add('gone');
-      const r = await api.folders.restore(it.path);
-      if (!r.ok) toast('Could not restore: ' + r.error);
+      try {
+        const r = await api.folders.restore(it.path);
+        if (!r.ok) toast('还原失败：' + r.error);
+      } catch {
+        toast('还原失败，请稍后重试。');
+      }
       setTimeout(refreshFolders, 300);
     });
     li.append(meta, btn);
@@ -288,10 +330,10 @@ async function decorate(paths) {
     const res = await api.folders.apply({ paths, styleId, images });
     const ok = res.filter((r) => r.ok).length;
     const bad = res.filter((r) => !r.ok);
-    if (ok) toast(`Decorated ${ok} folder${ok > 1 ? 's' : ''} 🎄`);
-    if (bad.length) setTimeout(() => toast(`Skipped ${bad.length}: ${bad[0].error}`), ok ? 2300 : 0);
-  } catch (e) {
-    toast('Something went wrong: ' + e.message);
+    if (ok) toast(`已更换 ${ok} 个文件夹的图标 🎄`);
+    if (bad.length) setTimeout(() => toast(`已跳过 ${bad.length} 项：${bad[0].error}`), ok ? 2300 : 0);
+  } catch {
+    toast('无法更换图标，请稍后重试。');
   } finally {
     drop.classList.remove('busy');
     refreshFolders();
@@ -310,17 +352,25 @@ drop.addEventListener('drop', (e) => {
 // keep the window from navigating to a file dropped outside the zone
 window.addEventListener('dragover', (e) => e.preventDefault());
 window.addEventListener('drop', (e) => e.preventDefault());
-$('#choose').addEventListener('click', async () => decorate(await api.folders.choose()));
+$('#choose').addEventListener('click', async () => {
+  try { await decorate(await api.folders.choose()); }
+  catch { toast('无法选择文件夹，请稍后重试。'); }
+});
 $('#restore-all').addEventListener('click', async () => {
   $$('#folder-list li').forEach((li) => li.classList.add('gone'));
-  await api.folders.restoreAll();
-  toast('All folders restored');
+  try {
+    const results = await api.folders.restoreAll();
+    toast(restoreMessage(results));
+  } catch {
+    toast('无法全部还原，请稍后重试。');
+  }
   setTimeout(refreshFolders, 300);
 });
 
 window.addEventListener('keydown', (e) => { if (e.key === 'Escape') api.hide(); });
 
 // ------------------------------------------------------------------ wiring
+api.on('panel:notice', toast);
 api.on('panel:state', (s) => { settings = s.settings; runtime = s.runtime; render(); });
 api.on('panel:shown', () => {
   const sh = $('#shell');
@@ -340,7 +390,7 @@ setInterval(() => { if (document.visibilityState === 'visible') pollStats(); }, 
   const s = await api.get();
   settings = s.settings;
   runtime = s.runtime;
-  $('#ver').textContent = `Frostline ${s.version}`;
+  $('#ver').textContent = `v${s.version} · waterbird-i`;
   buildStyles();
   render();
   refreshFolders();

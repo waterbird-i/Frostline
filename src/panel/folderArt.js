@@ -1,14 +1,14 @@
 // Festive folder icons, painted procedurally at 1024×1024 (macOS) and downsampled for Windows .ico sizes.
 
 export const STYLES = [
-  { id: 'snowcap', name: 'Snowcap', palette: 'red' },
-  { id: 'lights', name: 'Fairy lights', palette: 'green' },
-  { id: 'gift', name: 'Gift wrap', palette: 'blue' },
-  { id: 'cabin', name: 'Cabin', palette: 'brown' },
-  { id: 'frost', name: 'Frost', palette: 'ice' },
-  { id: 'evergreen', name: 'Evergreen', palette: 'pine' },
-  { id: 'candy', name: 'Candy cane', palette: 'candy' },
-  { id: 'gingerbread', name: 'Gingerbread', palette: 'ginger' },
+  { id: 'snowcap', name: '雪顶', palette: 'red' },
+  { id: 'lights', name: '彩灯', palette: 'green' },
+  { id: 'gift', name: '礼盒', palette: 'blue' },
+  { id: 'cabin', name: '小木屋', palette: 'brown' },
+  { id: 'frost', name: '霜花', palette: 'ice' },
+  { id: 'evergreen', name: '常青树', palette: 'pine' },
+  { id: 'candy', name: '拐杖糖', palette: 'candy' },
+  { id: 'gingerbread', name: '姜饼', palette: 'ginger' },
 ];
 
 const PALETTES = {
