@@ -24,7 +24,7 @@ function rendered(d) {
   return parts;
 }
 
-test('图鉴与桌面使用的两个角色都能装入原图集，缺省或无效选择绘制客户端 Dodo', () => {
+test('图鉴与桌面使用的两个角色都能装入原图集，缺省或无效选择绘制客户端 dodo', () => {
   assert.equal(defaults.dodoCharacter, 'dodo');
   const atlas = new Set();
   winterAtlas((name, x, y, w, h) => {

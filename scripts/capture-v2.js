@@ -157,7 +157,7 @@ async function main() {
   for (let j = 1; j <= 9; j++) await frame({ x: 590 + j * 33, y: 534 });
   await frame(null, '', 'sweep');
   await hold(16);
-  caption = 'Dodo 俯身捧雪，抛出雪球';
+  caption = 'dodo 俯身捧雪，抛出雪球';
   await frame(null, 'dodo');
   let shot = false, landed = false;
   for (let j = 0; j < 102; j++) {

@@ -1,6 +1,6 @@
 import { INK_TILE } from './dodoArt.js';
 
-// 雪球、雪人、渡渡鸟在启动时一次性绘入图集。黑白 Dodo 独占下沿一格。
+// 雪球、雪人、渡渡鸟在启动时一次性绘入图集。黑白 dodo 独占下沿一格。
 // 每个图块用中心为原点的 64 × 64 设计坐标，面板也复用这一套画笔。
 const TAU = Math.PI * 2;
 function oval(g, x, y, rx, ry, fill, angle = 0) {

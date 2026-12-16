@@ -33,7 +33,7 @@
 <div id="taskbar"><i></i><i></i><i></i><i></i><span>任务栏</span></div>
 <canvas id="c"></canvas>
 <div id="ctl">
-  <button data-c="bury">暴风雪</button><button data-c="plow">派出铲雪车</button><button data-c="dodo">让 Dodo 扔雪球</button><button data-c="clear">清空积雪</button>
+  <button data-c="bury">暴风雪</button><button data-c="plow">派出铲雪车</button><button data-c="dodo">让 dodo 扔雪球</button><button data-c="clear">清空积雪</button>
   <button data-c="snooze">暂停降雪</button><button data-c="wake">恢复降雪</button><button id="idle">离开状态：关</button><button id="light">切换浅色背景</button>
 </div>
 <script>
@@ -116,7 +116,7 @@
     cursor: () => ({ ...mouse }),
     on: (ch, cb) => { handlers[ch] = cb; },
     hit: data => { ball = data.id ? data : null; },
-    dodo: result => { document.querySelector('[data-c=dodo]').textContent = result === 'empty' ? '请先让底部积雪' : '让 Dodo 扔雪球'; },
+    dodo: result => { document.querySelector('[data-c=dodo]').textContent = result === 'empty' ? '请先让底部积雪' : '让 dodo 扔雪球'; },
     stats: (s) => { window.__stats = s; },
     hideMe: () => {},
   };

@@ -89,7 +89,7 @@ function refreshDocks() {
 function isSnoozed() { return state.get('snoozedUntil') > now(); }
 function isActive() { return settings.get('enabled') && !isSnoozed(); }
 const character = value => value === 'bird' ? 'bird' : DEFAULTS.dodoCharacter;
-const companionName = () => settings.get('dodoCharacter') === 'bird' ? '渡渡鸟' : 'Dodo';
+const companionName = () => settings.get('dodoCharacter') === 'bird' ? '渡渡鸟' : 'dodo';
 
 function runtimeState() {
   return {

@@ -12,8 +12,8 @@ module.exports = {
   backgroundSnow: true,    // a far layer of snow falling *behind* your windows, on the wallpaper
   frost: true,             // frost creeps into the screen corners while you're away / buried
   cursorInteraction: true, // the cursor swirls flakes and can brush snow off ledges
-  dodo: true,              // 底部有积雪时，Dodo 偶尔会捧雪投球
-  dodoCharacter: 'dodo',   // 客户端黑白 Dodo，或 A7 渡渡鸟（bird）
+  dodo: true,              // 底部有积雪时，dodo 偶尔会捧雪投球
+  dodoCharacter: 'dodo',   // 客户端黑白 dodo，或 A7 渡渡鸟（bird）
   shakeToShed: true,       // dragging/shaking a window shakes its snow off
   quality: process.platform === 'win32' ? 'balanced' : 'high', // high | balanced | battery
   launchAtLogin: false,

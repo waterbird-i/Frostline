@@ -132,7 +132,7 @@ export function compendium() {
       button.classList.toggle('on', on);
       button.setAttribute('aria-pressed', String(on));
     }
-    $('origin').textContent = action.file ? 'Dodo 原作' : action.walk != null ? '走路 · ' + 'ABC'[action.walk]
+    $('origin').textContent = action.file ? 'dodo 原作' : action.walk != null ? '走路 · ' + 'ABC'[action.walk]
       : action.play != null ? '玩雪 · ' + 'ABC'[action.play] : action.encounter ? '雪地奇遇' : '雪栖动作';
     $('action-name').textContent = action.title;
     $('description').textContent = action.text;
@@ -150,7 +150,7 @@ export function compendium() {
     g.clearRect(0, 0, portrait.width, portrait.height);
     if (bird) birdPortrait(g, portrait.width);
     else still(portrait, character, { id: 'idle', still: 0.6 });
-    $('throw').querySelector('span').textContent = bird ? '让渡渡鸟扔雪球' : '让 Dodo 扔雪球';
+    $('throw').querySelector('span').textContent = bird ? '让渡渡鸟扔雪球' : '让 dodo 扔雪球';
     const entries = bird ? [birdIdle, ...birdActions] : [...originals, ...inkActions];
     grid.classList.toggle('ink-actions', !bird);
     $('total').textContent = '共 ' + entries.length + ' 个动作';

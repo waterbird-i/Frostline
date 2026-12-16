@@ -252,7 +252,7 @@ test('铲车打断合影，空中接管优先，松手后原作着陆，隐藏�
   assert(!d.visible && !e.air && !e.current && !d.reactions.current);
 });
 
-test('没有逼近的铲刃不惊动 Dodo，跳到一半撤车也能落回实时雪面', () => {
+test('没有逼近的铲刃不惊动 dodo，跳到一半撤车也能落回实时雪面', () => {
   const { g, tick, d } = desk();
   const car = new Plow(g, { dir: -1, scale: 1.3, speed: 240, delay: 0.3, fullPass: true });
   for (let i = 0; i < 49; i++) assert.equal(tick(), null);
@@ -270,7 +270,7 @@ test('没有逼近的铲刃不惊动 Dodo，跳到一半撤车也能落回实时
   close(d.y, 596);
 });
 
-test('三车同时驶来，Dodo 只躲本段的车，出发边和卸雪边都等整车让开再落下', () => {
+test('三车同时驶来，dodo 只躲本段的车，出发边和卸雪边都等整车让开再落下', () => {
   for (const dir of [-1, 1]) for (const x of [34, 218, 292, 708, 782, 966]) {
     const dock = { start: 255, end: 745, drop: -68 };
     const { g, d, tick } = desk({ x, fps: 30, dock, depth: 9 });

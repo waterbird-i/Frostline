@@ -2,11 +2,11 @@
 
 [简体中文](README.md) · **English** · [日本語](README.ja.md)
 
-Roll snowballs on your macOS desktop, build a snowman, and watch Dodo strike a pose beside it.
+Roll snowballs on your macOS desktop, build a snowman, and watch dodo strike a pose beside it.
 
-![A red plow clears the top of a music player window. At the bottom of the screen, Dodo smiles and lifts one foot beside a snowman in a red scarf.](docs/dodo-snowman.webp)
+![A red plow clears the top of a music player window. At the bottom of the screen, dodo smiles and lifts one foot beside a snowman in a red scarf.](docs/dodo-snowman.webp)
 
-Build on the black-and-white Dodo’s stretch of snow, clear of other snowballs and the step up to the Dock.
+Build on the black-and-white dodo’s stretch of snow, clear of other snowballs and the step up to the Dock.
 
 [Run locally](#run-from-source) · [Build](#build) · [About this fork](#changes-from-frostline)
 
@@ -24,35 +24,35 @@ Wait for snow to settle on a window ledge or along the bottom of the screen. For
 
 Roll two more snowballs on fresh patches of snow. Hover over the center of one until you see a dashed blue ring. Hold the left mouse button and drag it directly above another ball. Release when the landing guide appears. Stack the third ball and the hat and red scarf pop into place.
 
-Or roll a ball toward Dodo along the same stretch of snow. Dodo looks down to watch it go by and sometimes kicks it right back.
+Or roll a ball toward dodo along the same stretch of snow. dodo looks down to watch it go by and sometimes kicks it right back.
 
 ## Here comes the plow
 
 <p align="center">
-  <img src="docs/dodo-plow.webp" alt="A plow approaches from the left. Dodo crouches and jumps over it. The blade scatters the snowman, and Dodo lands and looks back.">
+  <img src="docs/dodo-plow.webp" alt="A plow approaches from the left. dodo crouches and jumps over it. The blade scatters the snowman, and dodo lands and looks back.">
 </p>
 
-In 「天气」 (Weather), click 「派出铲雪车」 (Send out the plows). Dodo can jump over a plow. The snowman can’t. One touch of the blade and it scatters into snowflakes.
+In 「天气」 (Weather), click 「派出铲雪车」 (Send out the plows). dodo can jump over a plow. The snowman can’t. One touch of the blade and it scatters into snowflakes.
 
 ## Open the controls
 
 The panel opens on first launch. Press Esc to hide it and the snow keeps falling. To bring it back, click the snowflake in the macOS menu bar or the Windows notification area.
 
 <p align="center">
-  <img src="docs/weather.webp" width="360" alt="The Weather tab has controls to start a blizzard, send out the plows, ask Dodo to throw a snowball, or switch companions.">
-  <img src="docs/compendium.webp" width="360" alt="The gallery shows Dodo kicking a snowball back in the Snowball approaching preview, with controls to replay it or throw a snowball on the desktop.">
+  <img src="docs/weather.webp" width="360" alt="The Weather tab has controls to start a blizzard, send out the plows, ask dodo to throw a snowball, or switch companions.">
+  <img src="docs/compendium.webp" width="360" alt="The gallery shows dodo kicking a snowball back in the Snowball approaching preview, with controls to replay it or throw a snowball on the desktop.">
 </p>
 
-Missed the kick? Click 「换伙伴」 (Switch companion) to open 「图鉴」 (Gallery). Select Dodo, then 「雪球靠近」 (Snowball approaching) to see both reactions. You can also switch to 「渡渡鸟」, the dodo bird in a green scarf.
+Missed the kick? Click 「换伙伴」 (Switch companion) to open 「图鉴」 (Gallery). Select dodo, then 「雪球靠近」 (Snowball approaching) to see both reactions. You can also switch to 「渡渡鸟」, the dodo bird in a green scarf.
 
-You can replay the animations offline without using up any snow on your desktop. Click 「在桌面扔雪球」 (Throw a snowball on the desktop) and Dodo scoops up a ball of snow, then sends it flying with a kick, a header, or a flick of the antenna.
+You can replay the animations offline without using up any snow on your desktop. Click 「在桌面扔雪球」 (Throw a snowball on the desktop) and dodo scoops up a ball of snow, then sends it flying with a kick, a header, or a flick of the antenna.
 
-Even on a bare desktop, you can grab the black-and-white Dodo by the face and lift it up. Let go and Dodo lands on the ground or on top of the Dock.
+Even on a bare desktop, you can grab the black-and-white dodo by the face and lift it up. Let go and dodo lands on the ground or on top of the Dock.
 
 <details>
 <summary>Click-through behavior, clearing snow, and folder icons</summary>
 
-- Clicks pass through the snow except at the center of a draggable snowball or the center of the black-and-white Dodo’s face. Turn off 「设置 → 用鼠标拨雪」 (Settings → Interact with snow using the mouse) to disable rolling, sweeping, and dragging.
+- Clicks pass through the snow except at the center of a draggable snowball or the center of the black-and-white dodo’s face. Turn off 「设置 → 用鼠标拨雪」 (Settings → Interact with snow using the mouse) to disable rolling, sweeping, and dragging.
 - Dragging across displays cancels the drag. Both 「清空积雪」 (Clear snow) and 「暂停降雪」 (Pause snowfall) remove snowballs and snowmen. Right-click the snowflake to clear the snow, pause, or quit.
 - The 「文件夹」 (Folders) tab changes the system icons of folders you select or drop onto it. Restore their icons before moving those folders or clearing app data. Avoid using Xueqi and Frostline to change the same folder’s icon at the same time.
 

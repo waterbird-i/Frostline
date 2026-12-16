@@ -210,7 +210,7 @@ test('Dock 台阶左右和中央只取当前支撑面，换尺寸时中止越界
   assert(!d.walk && !d.walking);
 });
 
-test('黑白 Dodo 鞋底落在实际三角带的起伏上，不改变物理高度场', () => {
+test('黑白 dodo 鞋底落在实际三角带的起伏上，不改变物理高度场', () => {
   const d = scene(210.73);
   const g = d.ground;
   g.peak = 14;

@@ -238,7 +238,7 @@ test('厚雪和边缘上的雪人都在铲刃到达后才被清掉', () => {
   }
 });
 
-test('Dodo 没雪时拒绝、取真实积雪、蓄力、抛物线、落地溅雪、关闭', () => {
+test('dodo 没雪时拒绝、取真实积雪、蓄力、抛物线、落地溅雪、关闭', () => {
   const { g, p } = setup();
   const d = new Dodo(g);
   assert.equal(d.request(), 'empty');
@@ -288,7 +288,7 @@ test('小鸟遮挡时球心不拦截，清空和关闭都不会生成新球', ()
   assert.equal(play.stacks.length, 0);
 });
 
-test('Dodo 会自动取雪，但拖动等忙碌期间不主动发起', () => {
+test('dodo 会自动取雪，但拖动等忙碌期间不主动发起', () => {
   const { g, p } = setup();
   g.h.fill(14);
   const d = new Dodo(g);

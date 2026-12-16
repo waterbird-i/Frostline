@@ -72,7 +72,7 @@ async function main() {
   await until(() => snow('__frost.dodo.character==="bird"'), '切换到渡渡鸟');
   assert.equal(await js('document.querySelectorAll("#actions button").length'), 4);
   await click('[data-v=dodo]');
-  await until(() => snow('__frost.dodo.character==="dodo"'), '切换回 Dodo');
+  await until(() => snow('__frost.dodo.character==="dodo"'), '切换回 dodo');
   await click('[data-tab=snow]');
   assert.equal(overlay.isFocusable(), false);
   assert.equal(ignored.get(overlay), true);
@@ -83,13 +83,13 @@ async function main() {
   await until(() => js('document.querySelector("#toast").textContent.includes("雪还不够")'), '空雪提示');
   await snow('__frost.ledges.ground.h.fill(12)');
   await click('#throw');
-  await until(() => snow('__frost.dodo.held>0'), 'Dodo 取雪', 8000);
-  await until(() => snow('!!__frost.dodo.shot'), 'Dodo 出手');
+  await until(() => snow('__frost.dodo.held>0'), 'dodo 取雪', 8000);
+  await until(() => snow('!!__frost.dodo.shot'), 'dodo 出手');
   await click('[data-set=dodo]');
   assert.equal(await snow('__frost.dodo.busy || __frost.dodo.visible'), false);
   assert.ok(await js('document.querySelector("#throw").disabled'));
   await click('[data-set=dodo]');
-  console.log('通过：真实面板、无雪反馈、Dodo 捧投与关闭');
+  console.log('通过：真实面板、无雪反馈、dodo 捧投与关闭');
   await js("frost.set('snowfall', 0.42)");
   await wait(180);
   const shot = new BrowserWindow({ width: 768, height: 1432, show: false, frame: false, useContentSize: true,
