@@ -59,7 +59,7 @@ function cursor() {
   return { x: p.x, y: p.y };
 }
 
-const CHANNELS = new Set(['overlay:command', 'overlay:settings', 'overlay:idle', 'overlay:display']);
+const CHANNELS = new Set(['overlay:command', 'overlay:settings', 'overlay:idle', 'overlay:display', 'overlay:drag', 'overlay:reset']);
 
 contextBridge.exposeInMainWorld('frost', {
   platform: process.platform,
@@ -79,6 +79,8 @@ contextBridge.exposeInMainWorld('frost', {
       cb(data);
     });
   },
+  hit: ({ epoch, id, x, y, half, token }) => ipcRenderer.send('overlay:hit', { epoch, id, x, y, half, token }),
+  dodo: result => ipcRenderer.send('overlay:dodo', result),
   stats: (s) => ipcRenderer.send('overlay:stats', s),
   hideMe: () => ipcRenderer.send('overlay:hide-me'),
   snapshot: (file, dataUrl) => ipcRenderer.send('overlay:snapshot', file, dataUrl),

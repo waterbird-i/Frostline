@@ -4,6 +4,11 @@ import { Ledges } from './engine/roofs.js';
 import { Particles, T } from './engine/particles.js';
 import { Plow } from './engine/plow.js';
 
+import { Stroke } from './engine/stroke.js';
+import { SnowPlay } from './engine/snowplay.js';
+import { Dodo } from './engine/dodo.js';
+import { DODO_HIT, DodoEvents, originalClips } from './engine/dodoEvents.js';
+
 const api = window.frost;
 const canvas = document.getElementById('c');
 
@@ -20,7 +25,7 @@ const S = {
   frost: 0,
   spawnAcc: [0, 0, 0],
   cursor: null,
-  cursorPrev: null,
+  suspended: false,
   W: 1, H: 1, dpr: 1, offX: 0, offY: 0,
   running: false,
   lastTs: 0,
@@ -31,6 +36,9 @@ const S = {
 };
 
 const ledges = new Ledges();
+const play = new SnowPlay(ledges);
+const stroke = new Stroke();
+const dodo = new Dodo(ledges.ground);
 const P = new Particles(14000);
 let plows = [];
 let renderer = null;
@@ -48,6 +56,7 @@ function quality() {
 }
 
 function layout() {
+  resetInput();
   const q = quality();
   S.W = window.innerWidth;
   S.H = window.innerHeight;
@@ -65,12 +74,32 @@ function layout() {
 // is in front keeps changing (clicking the taskbar, Win+D, Show desktop…). So the snow keeps off the taskbar
 // itself. The ground lies at the bottom of the work area, on top of the taskbar (or at the screen edge when the
 // taskbar sits on another edge or hides itself), and nothing is drawn over a taskbar that is showing, including
-// an auto-hidden one that has slid in. A fullscreen app (video, game) covers the taskbar and Explorer then drops
-// it from always-on-top: the snow gets the whole display back, as before. On the Mac nothing changes.
+// an auto-hidden one that has slid in. A fullscreen app gets the whole display back.
+// macOS 的工作区会扣除整条底边。只把测得的 Dock 实体投影到雪面，其余位置仍落到屏幕底边。
 const area = { top: 0, ground: { x: 0, y: 0, w: 0 }, clip: { x0: 0, y0: 0, x1: 0, y1: 0 } };
 function screenArea() {
-  if (api.platform !== 'win32' || !S.display || !S.display.workArea) return null;
+  if (!S.display?.workArea) return null;
   const b = S.display.bounds, wa = S.display.workArea;
+  if (api.platform === 'darwin') {
+    const c = area.clip, dock = S.display.dock;
+    const ox = b.x + S.offX, oy = b.y + S.offY;
+    c.x0 = Math.max(0, -S.offX); c.y0 = Math.max(0, -S.offY);
+    c.x1 = Math.min(S.W, b.width - S.offX); c.y1 = Math.min(S.H, b.height - S.offY);
+    c.dock = dock ? {
+      x0: Math.max(c.x0, dock.x - ox), y0: Math.max(c.y0, dock.y - oy),
+      x1: Math.min(c.x1, dock.x + dock.width - ox), y1: Math.min(c.y1, dock.y + dock.height - oy),
+      edge: dock.edge,
+    } : null;
+    area.top = c.y0;
+    area.ground.x = c.x0; area.ground.y = c.y1; area.ground.w = c.x1 - c.x0;
+    if (dock === undefined) {
+      // 原生查询不可用时仅保守裁剪保留区，不把该区域上沿当成地面。
+      c.x0 = Math.max(c.x0, wa.x - ox);
+      c.x1 = Math.min(c.x1, wa.x + wa.width - ox);
+      c.y1 = Math.min(c.y1, wa.y + wa.height - oy);
+    }
+    return area;
+  }
   const bars = api.taskbars ? api.taskbars() : [];
   const fullscreen = bars.length > 0 && bars.every((t) => !t.topmost);
   let x0 = Math.max(0, wa.x - b.x - S.offX), y0 = Math.max(0, wa.y - b.y - S.offY);
@@ -161,27 +190,113 @@ function pickDir(r) {
 }
 
 function triggerPlows(manual) {
-  const busy = new Set(plows.map((p) => p.roof));
+  const busy = new Set(plows.map(p => p.roof));
+  if (manual) for (const p of plows) {
+    if (play.hasMan(p.roof)) p.checkAgain = true;
+  }
   const cands = ledges.list
-    .filter((r) => !busy.has(r) && r.maxH >= 2.5 && r.w > 150 && (manual || r.mass > 60) && visibleFraction(r) > 0.25)
-    .sort((a, b) => a.z - b.z)
+    .filter(r => !busy.has(r) && ((manual && play.hasMan(r)) ||
+      (r.maxH >= 2.5 && r.w > 150 && (manual || r.mass > 60) && visibleFraction(r) > 0.25)))
+    .sort((a, b) => Number(play.hasMan(b)) - Number(play.hasMan(a)) || a.z - b.z)
     .slice(0, 8);
   let delay = 0.15;
   for (const r of cands) {
+    const fullPass = play.hasMan(r);
     const scale = Math.min(1.3, Math.max(0.82, (r.peak || 0) / 13));
-    if (r.w < 80 * scale + 40) continue;
-    plows.push(new Plow(r, { dir: pickDir(r), scale, delay, speed: 120 + 45 * scale }));
+    if (!fullPass && r.w < 80 * scale + 40) continue;
+    plows.push(new Plow(r, { dir: pickDir(r), scale, delay, speed: 120 + 45 * scale, fullPass }));
     delay += rand(0.35, 0.7);
   }
   const g = ledges.ground;
   if (!busy.has(g) && (manual || g.mass > 400)) {
     const scale = Math.min(3.4, Math.max(1.3, (g.peak || 0) / 17));
-    plows.push(new Plow(g, { dir: Math.random() < 0.5 ? 1 : -1, scale, delay: delay + 0.2, speed: 170 + 45 * scale }));
+    const dir = Math.random() < 0.5 ? 1 : -1;
+    const man = play.hasMan(g);
+    // 靠近出发边时从屏外驶入，避免整辆车直接出现在伙伴脚下。
+    const distance = dir > 0 ? dodo.lx : g.w - dodo.lx;
+    const near = dodo.visible && dodo.character === 'dodo' && distance < 65 * scale + 80;
+    const leadIn = near ? Math.max(0, 145 - distance) : 0;
+    plows.push(new Plow(g, { dir, scale, delay: man ? 0.15 : delay + 0.2, speed: 170 + 45 * scale,
+      fullPass: man || near, leadIn }));
+  }
+}
+
+function interactive() {
+  return !S.leaving && S.active && !S.suspended && S.settings.enabled && S.clearing <= 0 && S.settings.cursorInteraction !== false;
+}
+
+function resetInput() {
+  play.cancel();
+  dodo.events?.cancel();
+  play.hover = null;
+  stroke.reset();
+  S.cursor = S.token = null;
+  if (S.sentHit) api.hit?.({ epoch: S.epoch });
+  S.sentHit = null;
+}
+
+function hitTarget() {
+  if (!interactive()) return null;
+  if (play.drag) return { token: S.token, id: play.drag.ball.id };
+  if (dodo.events?.grab) return { token: S.token, id: DODO_HIT };
+  return dodo.events?.target(S.cursor) ?? play.target(S.cursor);
+}
+
+function publishHit() {
+  const hit = hitTarget();
+  if (!hit && !S.sentHit) return;
+  const prev = S.sentHit;
+  if (hit && prev && hit.id === prev.id && hit.token === prev.token && hit.x === prev.x && hit.y === prev.y &&
+    hit.half === prev.half && S.time - S.hitTime < 0.085) return;
+  S.sentHit = hit;
+  S.hitTime = S.time;
+  api.hit?.({ epoch: S.epoch, ...hit });
+}
+
+function onDrag(e) {
+  if (e.kind === 'down' && interactive() &&
+      (e.id === DODO_HIT ? dodo.events?.begin(e) : play.begin(e.id, e))) {
+    stroke.reset();
+    S.token = e.token;
+    publishHit();
+    start();
+  } else if (e.kind === 'down') {
+    resetInput();
+  } else if (e.token === S.token) {
+    if (e.kind === 'up' && interactive()) {
+      if (e.id === DODO_HIT) dodo.events?.release(e);
+      else {
+        const man = play.release(e, P);
+        if (man && S.settings.dodo && dodo.character === 'dodo') dodo.reactions.invitation = man;
+      }
+    }
+    resetInput();
   }
 }
 
 function onCommand(c) {
+  if (c.type === 'clear' || c.type === 'snooze') {
+    resetInput();
+    play.clear();
+    dodo.stop();
+  }
   switch (c.type) {
+    case 'farewell':
+      if (!dodo.events || !S.active || S.suspended || S.clearing > 0 ||
+          !S.settings.dodo || dodo.character !== 'dodo') {
+        api.dodo?.('farewell-done');
+        return;
+      }
+      S.leaving = true;
+      resetInput();
+      dodo.stop();
+      dodo.events.play('exit');
+      break;
+    case 'dodo': {
+      const result = S.active && !S.suspended && S.settings.dodo && S.clearing <= 0 ? dodo.request() : 'empty';
+      api.dodo?.(result);
+      break;
+    }
     case 'bury':
       S.active = true;
       S.bury = 22;
@@ -214,7 +329,8 @@ function onCommand(c) {
       S.intro = 4;
       break;
     case 'resume':
-      S.lastTs = 0;
+      resetInput();
+      S.acc = S.lastTs = 0;
       break;
     case 'snapshot':
       S.snapshot = c.path;
@@ -225,7 +341,7 @@ function onCommand(c) {
 }
 
 // ------------------------------------------------------------------ simulation step
-function step(dt) {
+function step(dt, elapsed = dt) {
   S.time += dt;
   const t = S.time;
   const q = quality();
@@ -259,16 +375,18 @@ function step(dt) {
     clip: A ? A.clip : null,
   });
 
-  // cursor
-  const c = api.cursor();
-  if (c) {
-    c.x -= S.offX; c.y -= S.offY;
-    const p = S.cursorPrev;
-    const a = 1 - Math.exp(-dt / 0.04);
-    if (p) { c.vx = p.vx + ((c.x - p.x) / Math.max(dt, 1e-3) - p.vx) * a; c.vy = p.vy + ((c.y - p.y) / Math.max(dt, 1e-3) - p.vy) * a; }
-    else { c.vx = 0; c.vy = 0; }
-    S.cursorPrev = c;
-    S.cursor = (c.x > -150 && c.y > -150 && c.x < S.W + 150 && c.y < S.H + 150) ? c : null;
+  play.width = S.W;
+  play.height = S.H;
+  if (interactive()) {
+    const c = api.cursor();
+    if (c) { c.x -= S.offX; c.y -= S.offY; }
+    if (dodo.events?.grab) {
+      dodo.events.move(c);
+      S.cursor = null;
+    } else {
+      if (play.drag) play.move(c);
+      S.cursor = stroke.sample(c, elapsed, play, P);
+    }
   } else S.cursor = null;
 
   // snowfall
@@ -315,30 +433,6 @@ function step(dt) {
           const sxp = r.x + lx + stepX / 2;
           P.clump(sxp, r.surfaceY(lx + stepX / 2) - 1, r.svx * 0.95 + rand(-40, 40), r.svy * 0.95 + rand(-90, 10), m, 0);
         }
-      }
-    }
-  }
-
-  // cursor brushes snow off a ledge when swiped through it
-  if (set.cursorInteraction !== false && S.cursor) {
-    const cur = S.cursor;
-    const sp = Math.hypot(cur.vx, cur.vy);
-    if (sp > 380) {
-      const all = ledges.list.concat([ledges.ground]);
-      for (const r of all) {
-        if (!(r.peak > 0.3)) continue;
-        const lx = cur.x - r.x;
-        if (lx < 0 || lx > r.w) continue;
-        const syf = r.surfaceY(lx), by = r.baseY(lx);
-        if (cur.y < syf - 6 || cur.y > by + 3) continue;
-        if (r.kind === 'window' && ledges.occluded(cur.x, cur.y, r.z)) continue;
-        const frac = Math.min(0.85, (sp - 380) / 1400);
-        const m = r.scoop(lx - 8, lx + 8, frac);
-        if (m > 0.3) {
-          P.clump(cur.x, syf - 2, cur.vx * 0.55, cur.vy * 0.4 - 140, m, 0);
-          P.powder(cur.x, syf - 2, cur.vx * 0.3, -60, 90, 4, 0);
-        }
-        break;
       }
     }
   }
@@ -400,12 +494,33 @@ function step(dt) {
       ledges.ground.h.fill(0);
       ledges.ground.relax(0, () => {});
       S.buryLevel = 0;
+      // 暂停时不让还在空中的雪花重新堆积，否则空场景会一直保持唤醒。
+      if (!S.active) {
+        P.clear();
+        S.frost = S.intensity = 0;
+      }
     }
   }
 
   // plows
-  for (const p of plows) p.update(dt, P, ledges);
-  if (plows.some((p) => p.done)) plows = plows.filter((p) => !p.done);
+  for (const p of plows) p.update(dt, P, ledges, play);
+  play.step(dt, P);
+  if (set.dodo && S.active && !S.suspended && S.clearing <= 0) {
+    dodo.step(dt, P, ledges.ground.peak > 0.25, !play.drag && !plows.length, play);
+    if (S.leaving && dodo.events.finished && !S.departed) {
+      S.departed = true;
+      api.dodo?.('farewell-done');
+    }
+  }
+  play.blockers(dodo, plows);
+  publishHit();
+  if (plows.some(p => p.done)) {
+    const retry = plows.filter(p => p.done && p.checkAgain && !p.abort && play.hasMan(p.roof));
+    plows = plows.filter(p => !p.done);
+    for (const p of retry) {
+      plows.push(new Plow(p.roof, { dir: -p.dir, scale: p.s, delay: 0.15, speed: p.vmax, fullPass: true }));
+    }
+  }
   // once the ground is plowed after a blizzard, let the max depth relax back
   if (S.buryLevel > 0 && S.bury <= 0 && ledges.ground.peak < 60 && !plows.length) S.buryLevel = Math.max(0, S.buryLevel - dt * 0.2);
 
@@ -420,6 +535,9 @@ function step(dt) {
 }
 
 function anythingVisible() {
+  // 空雪时也要让清场倒计时归零，避免恢复后又在清场分支里立即休眠。
+  if (S.clearing > 0) return true;
+  if (play.drag || play.stacks.some(s => play.present(s)) || dodo.busy || dodo.visible) return true;
   if (P.n > 0 || plows.length || S.frost > 0.004 || S.intensity > 0.002) return true;
   if (ledges.ground.peak > 0.02) return true;
   for (const r of ledges.list) if (r.peak > 0.02) return true;
@@ -429,14 +547,21 @@ function anythingVisible() {
 // ------------------------------------------------------------------ loop
 function frame(ts) {
   if (!S.running) return;
+  if (S.suspended) { S.running = false; return; }
   requestAnimationFrame(frame);
   const q = quality();
   if (!S.lastTs) { S.lastTs = ts; return; }
   let dt = (ts - S.lastTs) / 1000;
   S.lastTs = ts;
   S.acc += dt;
+  // 只有伙伴在空桌面待机时，低频检查鼠标，避免整屏持续高速重绘。
+  if (dodo.visible && (!dodo.events?.current || dodo.events.current.name === 'idle') &&
+      !dodo.events?.grab && !dodo.busy && !dodo.walk &&
+      !P.n && !plows.length && !play.stacks.length && !S.frost && !S.clearing &&
+      ledges.ground.peak <= 0.02 && !ledges.list.length && targetIntensity() <= 0 && S.acc < 1 / 15) return;
   if (q.cap && S.acc < 1 / q.cap - 0.002) return;
-  dt = Math.min(S.acc, 1 / 15);
+  const elapsed = S.acc;
+  dt = Math.min(elapsed, 1 / 15);
   S.acc = 0;
 
   if (Math.abs((window.devicePixelRatio || 1) - S.lastDevicePR) > 0.01 || window.innerWidth !== S.W || window.innerHeight !== S.H) {
@@ -444,8 +569,8 @@ function frame(ts) {
     layout();
   }
 
-  step(dt);
-  renderer.render({ windows: ledges.windows, roofs: ledges.list, ground: ledges.ground, plows, P, frost: S.frost, time: S.time, clip: ledges.clip });
+  step(dt, elapsed);
+  renderer.render({ windows: ledges.windows, roofs: ledges.list, ground: ledges.ground, plows, play, dodo, P, frost: S.frost, time: S.time, clip: ledges.clip });
   if (S.snapshot) { debugSnapshot(S.snapshot); S.snapshot = null; }
 
   // stats / fps
@@ -493,7 +618,7 @@ function debugSnapshot(file) {
 }
 
 function start() {
-  if (S.running || !renderer) return;
+  if (S.running || S.suspended || !renderer || renderer.gl.isContextLost()) return;
   S.running = true;
   S.lastTs = 0;
   requestAnimationFrame(frame);
@@ -504,12 +629,15 @@ async function boot() {
   try {
     renderer = new Renderer(canvas);
   } catch (e) {
-    console.error('[frostline] renderer failed', e);
+    console.error('[雪栖] 雪景渲染器启动失败', e);
     return;
   }
   const init = await api.hello();
   S.display = init.display;
+  S.epoch = init.epoch;
+  S.suspended = init.suspended;
   S.settings = init.settings;
+  dodo.character = S.settings.dodoCharacter;
   S.active = init.runtime.active;
   S.idleSec = init.idle || 0;
   S.lastDevicePR = window.devicePixelRatio || 1;
@@ -518,33 +646,65 @@ async function boot() {
   layout();
 
   api.on('overlay:command', onCommand);
+  api.on('overlay:drag', onDrag);
+  api.on('overlay:reset', ({ epoch, suspended }) => {
+    resetInput();
+    S.epoch = epoch;
+    S.suspended = suspended;
+    S.acc = S.lastTs = 0;
+    if (suspended) dodo.stop();
+    else start();
+  });
   api.on('overlay:settings', (s) => {
     const q0 = S.settings.quality;
+    if (S.settings.dodo !== s.dodo || dodo.character !== s.dodoCharacter) {
+      if (dodo.events?.grab || S.sentHit?.id === DODO_HIT) resetInput();
+      dodo.events?.reset();
+      dodo.reactions.reset();
+    }
     S.settings = s;
+    // 换形象只改变绘制，保留脚下位置、已捧起的雪和飞行中的球。
+    dodo.character = s.dodoCharacter;
+    if (!s.dodo) dodo.stop();
+    if (!interactive()) resetInput();
     if (s.quality !== q0) layout();
     start();
   });
   api.on('overlay:idle', (sec) => {
     const wasIdle = idleFactor() > 0;
     S.idleSec = sec;
-    if (idleFactor() > 0 || wasIdle) start();
+    if (idleFactor() > 0 || wasIdle || (S.active && play.stacks.length)) start();
   });
   api.on('overlay:display', (d) => {
+    resetInput();
     S.display = d;
+    start();
     setTimeout(layout, 50);
   });
   window.addEventListener('resize', layout);
+  window.addEventListener('blur', resetInput);
+  window.addEventListener('pagehide', resetInput);
+  canvas.addEventListener('webglcontextlost', () => { S.running = false; S.suspended = true; resetInput(); });
 
   // debugging hook (DevTools): window.__frost
   window.__frost = {
-    S, ledges, P, get plows() { return plows; }, command: onCommand,
+    S, ledges, play, dodo, stroke, P, get plows() { return plows; }, command: onCommand,
     // deterministic fast-forward for visual testing (works even when rAF is throttled)
     advance(seconds, dt = 1 / 60) {
       for (let t = 0; t < seconds; t += dt) step(dt);
-      renderer.render({ windows: ledges.windows, roofs: ledges.list, ground: ledges.ground, plows, P, frost: S.frost, time: S.time, clip: ledges.clip });
+      renderer.render({ windows: ledges.windows, roofs: ledges.list, ground: ledges.ground, plows, play, dodo, P, frost: S.frost, time: S.time, clip: ledges.clip });
       return { n: P.n, roofs: ledges.list.map((r) => +(r.peak || 0).toFixed(1)), ground: +(ledges.ground.peak || 0).toFixed(1), plows: plows.length };
     },
   };
+  // 在注册 IPC 后解码，加载期间仍响应暂停、设置变更与退出。
+  try {
+    const clips = await originalClips();
+    dodo.events = new DodoEvents(dodo, clips);
+    if (init.welcome && S.active && !S.suspended && S.settings.dodo &&
+        dodo.character === 'dodo' && !dodo.busy && !S.leaving) dodo.events.play('appear');
+  } catch (error) {
+    console.warn('[雪栖] 原作动画读取失败，保留雪地动作', error);
+  }
   start();
 }
 

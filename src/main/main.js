@@ -3,6 +3,8 @@ const {
   app, BrowserWindow, Tray, Menu, screen, ipcMain, powerMonitor, nativeImage, dialog,
 } = require('electron');
 const path = require('path');
+const { BallHit } = require('./ball-hit');
+const { measureDock } = require('./dock');
 const { Store } = require('./store');
 const DEFAULTS = require('../shared/defaults');
 const { FolderCustomizer } = require('./folders');
@@ -20,7 +22,7 @@ if (!app.requestSingleInstanceLock()) {
 
 app.commandLine.appendSwitch('disable-renderer-backgrounding');
 app.commandLine.appendSwitch('disable-background-timer-throttling');
-if (isWin) app.setAppUserModelId('app.frostline');
+if (isWin) app.setAppUserModelId('io.github.waterbird-i.xueqi');
 if (isMac && app.dock) app.dock.hide();
 
 let settings, state, folders;
@@ -30,10 +32,31 @@ let panelVisibleSince = 0;
 let dialogOpen = false;
 const overlays = new Map(); // displayId -> { win, display, stats }
 let quitting = false;
+let launching = true;
+let farewell = null;
+const suspended = new Set();
+const hit = new BallHit({
+  BrowserWindow, screen,
+  enabled: () => !quitting && !suspended.size && isActive() && settings.get('cursorInteraction') === true,
+  panelBounds: () => panel && !panel.isDestroyed() && panel.isVisible() ? panel.getBounds() : null,
+});
+
+// 旧帧的命中消息可能晚于清雪、暂停或换屏到达，每次撤销都使先前的消息失效。
+function invalidate(o) {
+  hit.drop(o);
+  o.epoch++;
+  send(o.win, 'overlay:reset', { epoch: o.epoch, suspended: suspended.size > 0 });
+}
+
+function resetInput() {
+  for (const o of overlays.values()) invalidate(o);
+}
 
 // ------------------------------------------------------------------ helpers
 const now = () => Date.now();
-const send = (win, ch, data) => { if (win && !win.isDestroyed()) win.webContents.send(ch, data); };
+const send = (win, ch, data) => {
+  if (win && !win.isDestroyed() && !win.webContents.isDestroyed() && !win.webContents.isCrashed()) win.webContents.send(ch, data);
+};
 const broadcast = (ch, data) => { for (const { win } of overlays.values()) send(win, ch, data); };
 
 function displayInfo(d) {
@@ -41,14 +64,32 @@ function displayInfo(d) {
     id: d.id,
     bounds: d.bounds,
     workArea: d.workArea,
+    dock: overlays.get(d.id)?.dock,
     scaleFactor: d.scaleFactor,
     phys: isWin ? screen.dipToScreenRect(null, d.bounds) : null,
     primary: d.id === screen.getPrimaryDisplay().id,
   };
 }
 
+// Dock 中图标数量、自动隐藏和跨屏移动并不总会触发 display-metrics-changed。
+// 多屏共用一次窗口列表，只在占用范围变化时刷新该屏的绘制和命中边界。
+function refreshDocks() {
+  if (!isMac || quitting || suspended.size || !settings.get('enabled')) return;
+  const hitTest = require('../native').dockHitTest?.(screen.getPrimaryDisplay().bounds.height);
+  if (!hitTest) return;
+  for (const o of overlays.values()) {
+    const next = measureDock(o.display, hitTest);
+    if (o.dock === next || (next && o.dock && Object.keys(next).every(k => o.dock[k] === next[k]))) continue;
+    o.dock = next;
+    invalidate(o);
+    send(o.win, 'overlay:display', displayInfo(o.display));
+  }
+}
+
 function isSnoozed() { return state.get('snoozedUntil') > now(); }
 function isActive() { return settings.get('enabled') && !isSnoozed(); }
+const character = value => value === 'bird' ? 'bird' : DEFAULTS.dodoCharacter;
+const companionName = () => settings.get('dodoCharacter') === 'bird' ? '渡渡鸟' : 'Dodo';
 
 function runtimeState() {
   return {
@@ -111,11 +152,18 @@ function createOverlay(display) {
     });
     win.webContents.on('render-process-gone', (_e, d) => console.log('[overlay] gone', d));
   }
-  win.on('closed', () => overlays.delete(display.id));
-  overlays.set(display.id, { win, display, stats: null });
+  const o = { win, display, stats: null, epoch: 1, welcome: launching };
+  overlays.set(display.id, o);
+  win.on('hide', () => invalidate(o));
+  win.on('blur', () => invalidate(o));
+  win.on('unresponsive', () => invalidate(o));
+  win.webContents.on('render-process-gone', () => { hit.drop(o); o.epoch++; });
+  win.webContents.on('did-start-navigation', () => hit.drop(o));
+  win.on('closed', () => { hit.drop(o); overlays.delete(display.id); });
 }
 
 function syncOverlays() {
+  resetInput();
   const displays = screen.getAllDisplays();
   const ids = new Set(displays.map((d) => d.id));
   for (const [id, o] of overlays) {
@@ -130,6 +178,7 @@ function syncOverlays() {
       send(o.win, 'overlay:display', displayInfo(d));
     }
   }
+  refreshDocks();
 }
 
 function overlayFor(sender) {
@@ -139,6 +188,7 @@ function overlayFor(sender) {
 
 // ------------------------------------------------------------------ actions
 function command(type, extra = {}) {
+  if (['clear', 'snooze', 'wake', 'resume'].includes(type)) resetInput();
   broadcast('overlay:command', { type, ...extra });
 }
 
@@ -161,6 +211,7 @@ function setSnooze(minutes) {
 function wake() {
   state.set('snoozedUntil', 0);
   if (settings.get('enabled')) {
+    refreshDocks();
     for (const { win } of overlays.values()) if (!win.isVisible()) win.showInactive();
     command('wake');
   }
@@ -169,7 +220,21 @@ function wake() {
 }
 
 function action(name, arg) {
+  if (!settings.get('enabled') && ['bury', 'plow', 'dodo'].includes(name)) {
+    send(panel, 'panel:notice', '请先开启降雪');
+    return;
+  }
   switch (name) {
+    case 'dodo': {
+      if (!isActive() || !settings.get('dodo')) {
+        send(panel, 'panel:notice', !isActive() ? '请先恢复降雪' : '请先打开伙伴开关');
+        return;
+      }
+      const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+      const o = overlays.get(display.id);
+      if (o) send(o.win, 'overlay:command', { type: 'dodo' });
+      break;
+    }
     case 'bury':
       if (!isActive()) wake();
       command('bury');
@@ -196,7 +261,8 @@ function action(name, arg) {
 
 function applySetting(key, value) {
   if (!(key in DEFAULTS)) return;
-  settings.set(key, value);
+  settings.set(key, key === 'dodoCharacter' ? character(value) : value);
+  if (key === 'cursorInteraction' || key === 'quality') resetInput();
   if (key === 'plowIntervalMin') {
     const next = now() + value * 60000;
     if (!state.get('nextPlowAt') || state.get('nextPlowAt') > next) state.set('nextPlowAt', next);
@@ -275,6 +341,7 @@ function positionPanel() {
 function showPanel() {
   if (!panel) createPanel();
   positionPanel();
+  resetInput();
   panelVisibleSince = now();
   panel.show();
   panel.focus();
@@ -305,32 +372,32 @@ function updateTrayMenu() {
   if (!tray) return;
   const snoozed = isSnoozed();
   const menu = Menu.buildFromTemplate([
-    { label: 'Open Frostline…', click: showPanel },
+    { label: '打开雪栖…', click: showPanel },
     { type: 'separator' },
-    { label: 'Bury my desktop', click: () => action('bury') },
-    { label: 'Trigger plow now', click: () => action('plow') },
-    { label: 'Clear snow now', click: () => action('clear') },
+    { label: '来场暴风雪', click: () => action('bury') },
+    { label: '派出铲雪车', click: () => action('plow') },
+    { label: '清空积雪', click: () => action('clear') },
     { type: 'separator' },
     snoozed
-      ? { label: 'Wake up (stop snoozing)', click: () => action('wake') }
+      ? { label: '立即恢复降雪', click: () => action('wake') }
       : {
-        label: 'Snooze',
+        label: '暂停降雪',
         submenu: [
-          { label: '15 minutes', click: () => setSnooze(15) },
-          { label: '1 hour', click: () => setSnooze(60) },
-          { label: 'Until tomorrow', click: () => setSnooze('tomorrow') },
+          { label: '15 分钟', click: () => setSnooze(15) },
+          { label: '1 小时', click: () => setSnooze(60) },
+          { label: '到明早 8 点', click: () => setSnooze('tomorrow') },
         ],
       },
-    { label: 'Snow enabled', type: 'checkbox', checked: settings.get('enabled'), click: (i) => applySetting('enabled', i.checked) },
+    { label: '开启降雪', type: 'checkbox', checked: settings.get('enabled'), click: (i) => applySetting('enabled', i.checked) },
     { type: 'separator' },
-    { label: 'Quit Frostline', click: () => { quitting = true; app.quit(); } },
+    { label: '退出雪栖', click: () => { quitting = true; app.quit(); } },
   ]);
   tray._menu = menu;
 }
 
 function createTray() {
   tray = new Tray(trayImage());
-  tray.setToolTip('Frostline');
+  tray.setToolTip('雪栖');
   updateTrayMenu();
   tray.on('click', togglePanel);
   tray.on('right-click', () => tray.popUpContextMenu(tray._menu));
@@ -364,10 +431,31 @@ function idleTick() {
 
 // ------------------------------------------------------------------ IPC
 function registerIpc() {
+  ipcMain.on('overlay:hit', (e, data) => {
+    if (e.senderFrame === e.sender.mainFrame) hit.update(overlayFor(e.sender), data);
+  });
+  ipcMain.on('ball:input', (e, kind, token) => {
+    if (e.senderFrame === e.sender.mainFrame) hit.input(e.sender, kind, token);
+  });
+  ipcMain.on('overlay:dodo', (e, result) => {
+    const o = overlayFor(e.sender);
+    if (!o) return;
+    if (result === 'farewell-done') {
+      if (farewell?.delete(o) && !farewell.size) app.quit();
+      return;
+    }
+    const name = companionName();
+    const notices = { empty: '底部的雪还不够，试试「来场暴风雪」', busy: name + ' 正在扔雪球', ready: '看屏幕底部，' + name + ' 要出手了！' };
+    if (Object.hasOwn(notices, result)) send(panel, 'panel:notice', notices[result]);
+  });
   ipcMain.handle('overlay:hello', (e) => {
     const o = overlayFor(e.sender);
+    const welcome = !!o?.welcome;
+    if (o) o.welcome = false;
     return {
+      welcome,
       display: o ? displayInfo(o.display) : null,
+      epoch: o?.epoch, suspended: suspended.size > 0,
       settings: settings.all(),
       runtime: runtimeState(),
       platform: process.platform,
@@ -405,8 +493,8 @@ function registerIpc() {
     dialogOpen = true;
     try {
       const r = await dialog.showOpenDialog(panel, {
-        title: 'Choose folders to decorate',
-        buttonLabel: 'Decorate',
+        title: '选择要更换图标的文件夹',
+        buttonLabel: '更换图标',
         defaultPath: app.getPath('desktop'),
         properties: ['openDirectory', 'multiSelections', 'createDirectory'],
       });
@@ -427,12 +515,12 @@ function registerIpc() {
 }
 
 // ------------------------------------------------------------------ dev remote control
-// In --dev mode, write JSON to $FROST_CMD (default: <tmp>/frostline-dev-cmd.json) to drive the app:
+// In --dev mode, write JSON to $FROST_CMD (default: <tmp>/xueqi-dev-cmd.json) to drive the app:
 //   {"action":"bury"} | {"snapshot":"/abs/out.png"} | {"eval":"js expr", "out":"/abs/out.json"} | {"set":["key", value]}
 function devRemote() {
   const fs = require('fs');
   const os = require('os');
-  const file = process.env.FROST_CMD || path.join(os.tmpdir(), 'frostline-dev-cmd.json');
+  const file = process.env.FROST_CMD || path.join(os.tmpdir(), 'xueqi-dev-cmd.json');
   console.log('[dev] remote control file:', file);
   setInterval(async () => {
     if (!fs.existsSync(file)) return;
@@ -469,18 +557,35 @@ function devRemote() {
 app.whenReady().then(() => {
   const userData = app.getPath('userData');
   settings = new Store(path.join(userData, 'settings.json'), DEFAULTS);
+  const saved = settings.get('dodoCharacter');
+  if (saved !== character(saved)) settings.set('dodoCharacter', character(saved));
   state = new Store(path.join(userData, 'state.json'), { snoozedUntil: 0, nextPlowAt: 0, firstRun: true, folders: {} });
   folders = new FolderCustomizer(userData, state);
 
+  // 仅在 macOS 保留应用菜单和退出快捷键，托盘菜单在两端通用。
+  Menu.setApplicationMenu(isMac ? Menu.buildFromTemplate([{
+    label: app.getName(),
+    submenu: [
+      { label: '打开雪栖…', click: showPanel },
+      { label: '隐藏面板', accelerator: 'Command+H', click: hidePanel },
+      { type: 'separator' },
+      { label: '退出雪栖', role: 'quit' },
+    ],
+  }]) : null);
   registerIpc();
   syncOverlays();
+  launching = false;
+  if (isMac) setInterval(refreshDocks, 400);
   createTray();
   createPanel();
 
   screen.on('display-added', syncOverlays);
   screen.on('display-removed', syncOverlays);
   screen.on('display-metrics-changed', syncOverlays);
-  powerMonitor.on('resume', () => broadcast('overlay:command', { type: 'resume' }));
+  for (const [stop, restart] of [['suspend', 'resume'], ['lock-screen', 'unlock-screen'], ['user-did-resign-active', 'user-did-become-active']]) {
+    powerMonitor.on(stop, () => { suspended.add(stop); resetInput(); });
+    powerMonitor.on(restart, () => { suspended.delete(stop); command('resume'); });
+  }
 
   setInterval(tick, 1000);
   if (DEV) devRemote();
@@ -494,8 +599,19 @@ app.whenReady().then(() => {
 
 app.on('second-instance', showPanel);
 app.on('window-all-closed', (e) => { if (!quitting) e.preventDefault(); });
-app.on('before-quit', () => {
+app.on('before-quit', (event) => {
   quitting = true;
+  hit.dispose();
   if (settings) settings.flush();
   if (state) state.flush();
+  // 只有正常退出才告别。所有可见屏幕同时播放，第二次退出或渲染失联不得卡住进程。
+  if (farewell || !settings || !state || !isActive() || suspended.size ||
+      !settings.get('dodo') || settings.get('dodoCharacter') !== 'dodo') return;
+  farewell = new Set([...overlays.values()].filter(o => !o.win.isDestroyed() && o.win.isVisible() &&
+    !o.win.webContents.isDestroyed() && !o.win.webContents.isCrashed()));
+  if (!farewell.size) return;
+  event.preventDefault();
+  hidePanel();
+  for (const o of farewell) send(o.win, 'overlay:command', { type: 'farewell' });
+  setTimeout(() => app.quit(), 1500).unref();
 });

@@ -65,6 +65,23 @@ function winNotify(folder) {
   }
 }
 
+// 只把可操作的中文提示返回面板，系统错误可能包含完整路径或脚本文本。
+function folderError(error) {
+  switch (error.code || error.message) {
+    case 'EACCES':
+    case 'EPERM': return '没有权限修改这个文件夹。';
+    case 'EROFS': return '所在磁盘为只读。';
+    case 'ENOSPC': return '磁盘空间不足。';
+    case 'ENOENT': return '找不到文件夹或图标文件。';
+    case 'ENOTDIR': return '请选择文件夹。';
+    case 'ERR:image': return '无法读取图标图片。';
+    case 'ERR:set': return '无法设置图标，请检查文件夹权限。';
+    case 'ERR:clear': return '无法清除图标，请检查文件夹权限。';
+    case 'ERR:backup': return '无法备份原图标。';
+    default: return '请检查文件夹是否可用，然后重试。';
+  }
+}
+
 class FolderCustomizer {
   constructor(dataDir, store) {
     this.dir = path.join(dataDir, 'folder-icons');
@@ -86,7 +103,7 @@ class FolderCustomizer {
     for (const folder of folders) {
       try {
         const st = fs.statSync(folder);
-        if (!st.isDirectory()) throw new Error('Not a folder');
+        if (!st.isDirectory()) throw new Error('ENOTDIR');
         const prev = recs[folder];
         const rec = process.platform === 'darwin'
           ? await this._applyMac(folder, images, prev)
@@ -94,7 +111,7 @@ class FolderCustomizer {
         recs[folder] = { ...rec, styleId, appliedAt: Date.now() };
         results.push({ path: folder, ok: true });
       } catch (e) {
-        results.push({ path: folder, ok: false, error: e.message });
+        results.push({ path: folder, ok: false, error: folderError(e) });
       }
     }
     this._save(recs);
@@ -113,7 +130,7 @@ class FolderCustomizer {
       this._save(recs);
       return { path: folder, ok: true };
     } catch (e) {
-      return { path: folder, ok: false, error: e.message };
+      return { path: folder, ok: false, error: folderError(e) };
     }
   }
 
@@ -132,7 +149,7 @@ class FolderCustomizer {
       const hadCustom = fs.existsSync(path.join(folder, 'Icon\r'));
       if (hadCustom) {
         backup = path.join(this.dir, `backup-${key}.png`);
-        try { await osa(['backup', folder, backup]); } catch { backup = null; }
+        await osa(['backup', folder, backup]);
       }
     }
     const png = path.join(this.dir, `apply-${key}.png`);
@@ -161,13 +178,13 @@ class FolderCustomizer {
       }
       rec.wasReadOnly = await this._winIsReadOnly(folder);
     }
-    // Remove the previous Frostline icon (unique names defeat Explorer's icon cache).
+    // Remove the previous Xueqi icon (unique names defeat Explorer's icon cache).
     if (rec.icoName) {
       const old = path.join(folder, rec.icoName);
       await run('attrib', ['-h', '-s', '-r', old]);
       fs.rmSync(old, { force: true });
     }
-    const icoName = `.frostline-${Date.now().toString(36)}.ico`;
+    const icoName = `.xueqi-${Date.now().toString(36)}.ico`;
     const ico = path.join(folder, icoName);
     fs.writeFileSync(ico, pngsToIco([256, 48, 32, 16].map((s) => images.sizes[s]).filter(Boolean)));
     await run('attrib', ['+h', '+s', ico]);

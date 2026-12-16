@@ -1,7 +1,7 @@
 'use strict';
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
-const CHANNELS = new Set(['panel:state', 'panel:shown']);
+const CHANNELS = new Set(['panel:state', 'panel:shown', 'panel:notice']);
 
 contextBridge.exposeInMainWorld('frost', {
   platform: process.platform,

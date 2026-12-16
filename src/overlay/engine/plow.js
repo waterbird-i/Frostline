@@ -11,7 +11,7 @@ const easeOutBack = (t) => { const c1 = 1.9, c3 = c1 + 1; return 1 + c3 * Math.p
 const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
 
 export class Plow {
-  constructor(roof, { dir, scale, delay, speed }) {
+  constructor(roof, { dir, scale, delay, speed, fullPass = false, leadIn = 0 }) {
     this.roof = roof;
     this.dir = dir;
     this.s = scale;
@@ -35,11 +35,15 @@ export class Plow {
     const margin = Math.max(3, roof.radius * 0.6);
     if (dir > 0) { this.frontLx = margin + LEN * scale; this.endLx = roof.w - 0.5; }
     else { this.frontLx = roof.w - margin - LEN * scale; this.endLx = 0.5; }
+    // 有雪人时从边缘驶入，出生点后面也不会留下铲刃没经过的盲区。
+    if (fullPass) this.frontLx = (dir > 0 ? 0 : roof.w) - dir * leadIn;
     this.rearLx = this.frontLx - dir * LEN * scale;
     roof.plow = this;
   }
 
   get bladeH() { return (PLOW.GROUND - PLOW.BLADE_TOP) * this.s; }
+  get heapCap() { return this.bladeH * 1.12; }
+  get heapReach() { return Math.max(12, this.heapCap * 2.4); }
 
   /** design-space point → world (DIP, display-local) */
   world(dx, dy, out) {
@@ -64,7 +68,51 @@ export class Plow {
     }
   }
 
-  update(dt, P, ledges) {
+  get bob() {
+    const moving = this.state === 'drive' ? Math.min(1, this.speed / 60) : 0.3;
+    return (Math.sin(this.time * 17 + this.seed) * 0.28 + Math.sin(this.time * 29 + this.seed * 2) * 0.14) * this.s * moving
+      + (this.load > 30 ? Math.sin(this.time * 83 + this.seed) * 0.175 * this.s : 0);
+  }
+
+  bladeBounds() {
+    return this.bounds(56.6, PLOW.BLADE_FRONT, PLOW.BLADE_TOP, PLOW.GROUND);
+  }
+
+  // 伙伴按整车的实际贴图避让，雪人仍只判定铲刃。
+  bodyBounds() {
+    return this.bounds(0, PLOW.W, 0, PLOW.H);
+  }
+
+  bounds(x0, x1, y0, y1) {
+    const center = this.world(CX, PLOW.H / 2, {});
+    const sin = Math.sin(this.tilt), cos = Math.cos(this.tilt), scale = this.s * this.pop;
+    const bob = this.bob;
+    let left = Infinity, right = -Infinity, top = Infinity, bottom = -Infinity;
+    // 与车身贴图同一中心、镜像、俯仰和颠簸。56.6 是铲背，不含车身。
+    for (const x of [x0, x1]) for (const y of [y0, y1]) {
+      const dx = (x - CX) * scale * this.dir, dy = (y - PLOW.H / 2) * scale;
+      const px = center.x + dx * cos - dy * sin;
+      const py = center.y + bob + dx * sin + dy * cos;
+      left = Math.min(left, px); right = Math.max(right, px);
+      top = Math.min(top, py); bottom = Math.max(bottom, py);
+    }
+    return { left, right, top, bottom };
+  }
+
+  update(dt, P, ledges, play) {
+    const before = play && !this.abort && this.state === 'drive' && play.hasMan(this.roof) ? this.bladeBounds() : null;
+    this.integrate(dt, P, ledges);
+    // 到达终点这一帧已经切换至 dump，必须按移动前的状态判断。
+    if (before) {
+      const after = this.bladeBounds();
+      play.collide(this.roof, {
+        left: Math.min(before.left, after.left), right: Math.max(before.right, after.right),
+        top: Math.min(before.top, after.top), bottom: Math.max(before.bottom, after.bottom), dir: this.dir,
+      }, P);
+    }
+  }
+
+  integrate(dt, P, ledges) {
     const r = this.roof;
     this.time += dt;
     if (this.abort && this.state !== 'exit') { this.state = 'exit'; this.t = 0.35; }
@@ -189,8 +237,8 @@ export class Plow {
     }
 
     // 3) heap: measure load, cap it at blade height and throw the excess as spray
-    const cap = this.bladeH * 1.12;
-    const zone = Math.max(12, cap * 2.4);
+    const cap = this.heapCap;
+    const zone = this.heapReach;
     const za = dir > 0 ? nf : nf - zone, zb = dir > 0 ? nf + zone : nf;
     const ja = Math.max(0, Math.floor(za / CELL)), jb = Math.min(n - 1, Math.ceil(zb / CELL));
     let load = 0, excess = 0;
@@ -208,9 +256,11 @@ export class Plow {
     }
     // continuous powder spray from the blade lip
     this.sprayT -= dt * Math.min(70, 8 + load * 0.06 * (this.speed / 120)) ;
-    while (this.sprayT < 0 && load > 4) {
-      this.sprayT += 1;
-      P.powder(bt.x + dir * 2, bt.y, dir * (this.speed * 0.8 + 40), -110 - Math.random() * 80, 60, 1, z, Math.max(0.9, s));
+    if (load > 4) {
+      while (this.sprayT < 0) {
+        this.sprayT += 1;
+        P.powder(bt.x + dir * 2, bt.y, dir * (this.speed * 0.8 + 40), -110 - Math.random() * 80, 60, 1, z, Math.max(0.9, s));
+      }
     }
     if (leaked > 3 && Math.random() < 0.5) {
       P.powder(bt.x, bt.y + this.bladeH * 0.4, dir * 30, -60, 40, 1, z, Math.max(0.9, s));
@@ -225,9 +275,7 @@ export class Plow {
     const s = this.s * this.pop;
     const dir = this.dir;
     const p = { x: 0, y: 0 };
-    const moving = this.state === 'drive' ? Math.min(1, this.speed / 60) : 0.3;
-    const bob = (Math.sin(this.time * 17 + this.seed) * 0.28 + Math.sin(this.time * 29 + this.seed * 2) * 0.14) * this.s * moving
-      + (this.load > 30 ? (Math.random() - 0.5) * 0.35 * this.s : 0);
+    const bob = this.bob;
 
     // contact shadow
     this.world(33, PLOW.GROUND + 0.4, p);

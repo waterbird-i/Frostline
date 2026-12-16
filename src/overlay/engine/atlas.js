@@ -1,6 +1,8 @@
 // Procedurally painted sprite atlas (Canvas2D → WebGL texture). Everything is vector-drawn at high
 // resolution so it stays crisp on Retina / 4K and mipmaps cleanly when tiny.
 
+import { winterAtlas } from './winterArt.js';
+
 export const ATLAS_W = 2048;
 export const ATLAS_H = 1024;
 
@@ -527,6 +529,7 @@ export function buildAtlas() {
   put('sparkle', 1790, 0, 96, 96, drawSparkle);
   put('shadow', 540, 140, 160, 48, drawShadow);
   put('beam', 720, 140, 256, 128, drawBeam);
+  winterAtlas(put);
   return { canvas, regions };
 }
 export { drawPlowBody, drawWheel, PS };

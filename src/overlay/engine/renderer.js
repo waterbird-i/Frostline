@@ -3,6 +3,9 @@
 import { compile, OCC_VS, OCC_FS, PILE_VS, PILE_FS, SPRITE_VS, SPRITE_FS, FROST_VS, FROST_FS } from './gl.js';
 import { buildAtlas } from './atlas.js';
 import { T } from './particles.js';
+import { winterSprites } from './winterSprites.js';
+import { inkTilePainter } from './dodoArt.js';
+import { crustHeight } from './snowSurface.js';
 import { CELL } from './roofs.js';
 
 const SPRITE_FLOATS = 14;
@@ -172,7 +175,7 @@ export class Renderer {
     let o = 0, v = 0;
     for (const r of roofs) {
       if (!(r.peak > 0.05)) continue;
-      const start = v;
+      let start = v;
       const h = r.h, n = r.n, lumps = r.lumps, drop = r.drop, drips = r.drips;
       const z = r.depth;
       const isWin = r.kind === 'window';
@@ -183,10 +186,17 @@ export class Renderer {
       if (i1 <= i0) continue;
       for (let i = i0; i <= i1; i++) {
         const lx = r.colX(i);
-        const x = r.x + lx;
+        let x = r.x + (!isWin && i === n - 1 ? r.w : lx);
+        if (r.dock && i > i0 && drop[i] !== drop[i - 1]) {
+          // 两个平台的边缘共用同一横坐标，分开绘制，禁止三角带跨台阶拉出斜线。
+          x = r.x + (drop[i] ? r.dock.start : r.dock.end);
+          d[o - 2 * PILE_FLOATS] = d[o - PILE_FLOATS] = x;
+          this.pileRanges.push(start, v - start);
+          start = v;
+        }
         const base = r.y + drop[i];
         const raw = h[i];
-        const hv = raw > 0.01 ? raw + Math.min(raw, 22) * lumps[i] + Math.min(raw, 3) * lumps[i] * 2.4 : 0;
+        const hv = crustHeight(raw, lumps[i]);
         const hl = i > 0 ? h[i - 1] - drop[i - 1] : raw - drop[i];
         const hr = i < n - 1 ? h[i + 1] - drop[i + 1] : raw - drop[i];
         const slope = (hr - hl) / (2 * CELL);
@@ -272,15 +282,16 @@ export class Renderer {
 
   /** clip rect (DIP) → device pixels, rounded inward so not a single pixel lands on what it keeps out */
   clipPixels(clip) {
-    const dpr = this.dpr, cw = this.canvas.width, ch = this.canvas.height;
-    const x0 = Math.max(0, Math.ceil(clip.x0 * dpr - 0.01)), x1 = Math.min(cw, Math.floor(clip.x1 * dpr + 0.01));
-    const y0 = Math.max(0, Math.ceil(clip.y0 * dpr - 0.01)), y1 = Math.min(ch, Math.floor(clip.y1 * dpr + 0.01));
+    const cw = this.canvas.width, ch = this.canvas.height;
+    const sx = cw / this.W, sy = ch / this.H;
+    const x0 = Math.max(0, Math.ceil(clip.x0 * sx - 0.01)), x1 = Math.min(cw, Math.floor(clip.x1 * sx + 0.01));
+    const y0 = Math.max(0, Math.ceil(clip.y0 * sy - 0.01)), y1 = Math.min(ch, Math.floor(clip.y1 * sy + 0.01));
     return { x: x0, y: ch - Math.max(y0, y1), w: Math.max(0, x1 - x0), h: Math.max(0, y1 - y0) };
   }
 
   // ------------------------------------------------------------------ frame
   // clip: optional {x0,y0,x1,y1} in DIP. Nothing is drawn outside it (on Windows: the taskbar).
-  render({ windows, roofs, ground, plows, P, frost, time, clip }) {
+  render({ windows, roofs, ground, plows, P, frost, time, clip, play, dodo }) {
     const gl = this.gl;
     const W = this.W, H = this.H;
     gl.viewport(0, 0, this.canvas.width, this.canvas.height);
@@ -317,12 +328,17 @@ export class Renderer {
     // 2) sprites: reset batches, fill
     for (const b of Object.values(this.batches)) b.reset();
     this.buildParticles(P);
+    if (play) winterSprites(this.batches.ledge, this.reg, play, dodo, time);
     for (const p of plows) p.draw(this.batches.ledge, this.batches.add, this.reg);
 
     gl.useProgram(this.sprite.p);
     gl.uniform2f(this.sprite.u.u_res, W, H);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.tex);
+    if (play && dodo?.visible && dodo.character !== 'bird') {
+      this.paintInk ??= inkTilePainter();
+      this.paintInk(gl, dodo.inkPose());
+    }
     gl.uniform1i(this.sprite.u.u_tex, 0);
     gl.bindVertexArray(this.spriteVao);
     this.drawBatch(this.batches.back);
@@ -373,6 +389,15 @@ export class Renderer {
       if (cp) gl.viewport(0, 0, this.canvas.width, this.canvas.height);
     }
     gl.bindVertexArray(null);
+    // 最后挖掉 Dock 的矩形，连同近景雪花、霜花、阴影和跨边精灵一起避让图标。
+    if (clip?.dock) {
+      const d = clip.dock;
+      const sx = this.canvas.width / W, sy = this.canvas.height / H;
+      const x = Math.floor(d.x0 * sx), y = Math.ceil(d.y1 * sy);
+      gl.scissor(x, this.canvas.height - y, Math.max(0, Math.ceil(d.x1 * sx) - x),
+        Math.max(0, y - Math.floor(d.y0 * sy)));
+      gl.clear(gl.COLOR_BUFFER_BIT);
+    }
     if (cp) gl.disable(gl.SCISSOR_TEST);
   }
 }

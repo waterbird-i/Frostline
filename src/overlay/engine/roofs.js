@@ -43,6 +43,7 @@ export class Roof {
     this.z = 0;                 // front-to-back index (0 = frontmost)
     this.depth = 0.5;
     this.radius = 0;
+    this.dock = null;
     this.n = 0;
     this.h = new Float32Array(0);
     this.drop = new Float32Array(0);
@@ -65,7 +66,7 @@ export class Roof {
     this.lastSeen = 0;
   }
 
-  setGeometry(w, radius, onSpill) {
+  setGeometry(w, radius, onSpill, dock = null) {
     const n = Math.max(3, Math.floor(w / CELL) + 1);
     if (n !== this.n) {
       const h = new Float32Array(n);
@@ -91,7 +92,9 @@ export class Roof {
       this.radius = -1;
     }
     this.w = w;
-    if (radius !== this.radius) {
+    if (radius !== this.radius || this.dock?.start !== dock?.start ||
+        this.dock?.end !== dock?.end || this.dock?.drop !== dock?.drop) {
+      this.dock = dock;
       this.radius = radius;
       this.drop = new Float32Array(n);
       for (let i = 0; i < n; i++) this.drop[i] = this.cornerDrop(this.colX(i));
@@ -101,6 +104,7 @@ export class Roof {
   colX(i) { return Math.min(i * CELL, this.w); }
 
   cornerDrop(lx) {
+    if (this.dock) return lx >= this.dock.start && lx < this.dock.end ? this.dock.drop : 0;
     const r = this.radius;
     if (r <= 0) return 0;
     let d = 0;
@@ -138,15 +142,16 @@ export class Roof {
     }
   }
 
-  /** remove up to `amount` (DIP height) across a span, returns removed mass (DIP²) */
-  scoop(lx0, lx1, frac) {
+  // 以高度场实际写入前后的差值计量。mass/peak 只在 relax 后刷新，不能用作取雪凭据。
+  scoop(lx0, lx1, frac, limit = Infinity, visible = null) {
     const i0 = Math.max(0, Math.floor(lx0 / CELL));
     const i1 = Math.min(this.n - 1, Math.ceil(lx1 / CELL));
     let m = 0;
-    for (let i = i0; i <= i1; i++) {
-      const take = this.h[i] * frac;
-      this.h[i] -= take;
-      m += take * CELL;
+    for (let i = i0; i <= i1 && m < limit; i++) {
+      const h = this.h[i];
+      if (h <= 0 || (visible && !visible(this.colX(i)))) continue;
+      this.h[i] -= Math.min(h * frac, (limit - m) / CELL);
+      m += (h - this.h[i]) * CELL;
     }
     return m;
   }
@@ -287,7 +292,11 @@ export class Ledges {
     const g = this.ground;
     const gr = env.ground || { x: 0, y: env.H, w: env.W };
     g.x = gr.x; g.y = gr.y; g.z = -1;
-    g.setGeometry(Math.max(CELL * 2, gr.w), 0, null);
+    // 沿用已有的逐列基底偏移。切换 Dock 时保留同一高度场、雪球和铲车的引用。
+    const d = this.clip?.dock;
+    const dock = d?.edge === 'bottom' && d.x1 > d.x0 && d.y0 < g.y
+      ? { start: d.x0 - g.x, end: d.x1 - g.x, drop: d.y0 - g.y } : null;
+    g.setGeometry(Math.max(CELL * 2, gr.w), 0, null, dock);
     g.maxH = env.maxGroundSnow;
     g.clampTo(g.maxH);
     this.list = list;
@@ -297,6 +306,8 @@ export class Ledges {
   occluded(px, py, z) {
     const c = this.clip;
     if (c && (px < c.x0 || px > c.x1 || py < c.y0 || py > c.y1)) return true;
+    const d = c?.dock;
+    if (d && px >= d.x0 && px < d.x1 && py >= d.y0 && py < d.y1) return true;
     const ws = this.windows;
     for (let i = 0; i < ws.length; i++) {
       const w = ws[i];

@@ -7,7 +7,7 @@ const CG = koffi.load('/System/Library/Frameworks/CoreGraphics.framework/CoreGra
 
 const CGPoint = koffi.struct('CGPoint', { x: 'double', y: 'double' });
 const CGSize = koffi.struct('CGSize', { width: 'double', height: 'double' });
-const CGRect = koffi.struct('CGRect', { origin: CGPoint, size: CGSize });
+koffi.struct('CGRect', { origin: CGPoint, size: CGSize });
 
 const CFArrayGetCount = CF.func('long CFArrayGetCount(void *arr)');
 const CFArrayGetValueAtIndex = CF.func('void *CFArrayGetValueAtIndex(void *arr, long idx)');
@@ -99,3 +99,37 @@ function cursor() {
 }
 module.exports.cursor = cursor;
 module.exports.physical = false;
+
+// 新版系统的 Dock 窗口可能覆盖整块屏幕，窗口名还会随系统语言变化。
+// 仅查 Dock 层窗口编号和 AppKit 实际命中，既不读屏幕内容，也不发送事件。
+const dockLevel = CG.func('int CGWindowLevelForKey(int key)')(7); // kCGDockWindowLevelKey
+const objc = koffi.load('/usr/lib/libobjc.A.dylib');
+const windowClass = objc.func('void *objc_getClass(const char *name)')('NSWindow');
+const atPoint = objc.func('void *sel_registerName(const char *name)')('windowNumberAtPoint:belowWindowWithWindowNumber:');
+const windowAt = objc.func('objc_msgSend', 'long', ['void *', 'void *', CGPoint, 'long']);
+module.exports.dockHitTest = function dockHitTest(primaryHeight) {
+  if (!windowClass) return null;
+  const ids = new Set(), above = new Set();
+  const arr = CGWindowListCopyWindowInfo(OPTION, 0);
+  if (!arr) return null;
+  try {
+    for (let i = CFArrayGetCount(arr) - 1; i >= 0; i--) {
+      const d = CFArrayGetValueAtIndex(arr, i);
+      const layer = num(d, K.layer);
+      if (layer === dockLevel) ids.add(num(d, K.number));
+      else if (layer > dockLevel) above.add(num(d, K.number));
+    }
+  } finally { CFRelease(arr); }
+  return (x, y) => {
+    if (!ids.size) return false;
+    const p = { x, y: primaryHeight - y };
+    let id = windowAt(windowClass, atPoint, p, 0);
+    // 弹出菜单、面板或刚激活的球心不能把 Dock 误判成隐藏状态。
+    for (let n = 0; n < above.size && above.has(id); n++) {
+      const next = windowAt(windowClass, atPoint, p, id);
+      if (next === id) break;
+      id = next;
+    }
+    return ids.has(id);
+  };
+};
