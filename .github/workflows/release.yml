@@ -71,7 +71,18 @@ jobs:
           tag="v${version}"
           notes=".github/release-notes/${tag}.md"
           ls -lh release-files
+          mkdir -p upload
+          for file in release-files/*; do
+            base=$(basename "$file")
+            ascii="xueqi-${base#雪栖-}"
+            cp "$file" "upload/$ascii"
+          done
+          ls -lh upload
           if ! gh release view "$tag" >/dev/null 2>&1; then
             gh release create "$tag" --title "雪栖 ${tag}" --notes-file "$notes"
           fi
-          gh release upload "$tag" release-files/* --clobber
+          gh release edit "$tag" --title "雪栖 ${tag}" --notes-file "$notes"
+          gh release view "$tag" --json assets -q '.assets[].name' | while IFS= read -r name; do
+            [ -n "$name" ] && gh release delete-asset "$tag" "$name" -y
+          done
+          gh release upload "$tag" upload/*
