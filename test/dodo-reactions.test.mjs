@@ -32,7 +32,7 @@ function desk({ fps = 60, depth = 14, x = 500, random, dock = null } = {}) {
   const tick = lx => {
     if (lx != null) stroke.sample({ x: g.x + lx, y: g.baseY(lx) - Math.min(5, depth / 2) }, dt, play, particles);
     g.relax(dt, () => {});
-    g.plow?.update(dt, particles, ledges, play);
+    for (const span of g.spans) span.plow?.update(dt, particles, ledges, play);
     play.step(dt, particles);
     d.step(dt, particles, true, false, play);
     return d.reactions.current;
@@ -270,22 +270,24 @@ test('没有逼近的铲刃不惊动 Dodo，跳到一半撤车也能落回实时
   close(d.y, 596);
 });
 
-test('出发边、卸雪边和 Dock 两端，限速与变速时都等整车让开再落下', () => {
+test('三车同时驶来，Dodo 只躲本段的车，出发边和卸雪边都等整车让开再落下', () => {
   for (const dir of [-1, 1]) for (const x of [34, 218, 292, 708, 782, 966]) {
     const dock = { start: 255, end: 745, drop: -68 };
     const { g, d, tick } = desk({ x, fps: 30, dock, depth: 9 });
-    const car = new Plow(g, { dir, scale: 1.9, speed: 246, delay: 0, fullPass: true, leadIn: 115 });
+    const cars = g.spans.map(span => new Plow(g, { span, dir, scale: 1.9, speed: 246, delay: 0, fullPass: true, leadIn: 115 }));
+    const car = g.spanAt(x).plow;
     let jumps = 0, air = false, cleared = false;
     for (let i = 0; i < 600; i++) {
       car.vmax = i > 106 && i < 164 ? 135 : 266;
       const a = tick(), box = car.bodyBounds();
+      if (a) assert.equal(a.car, car);
       if (!air && a?.y != null) jumps++;
       air = a?.y != null;
       if (car.active && box.left < d.x + 26 && box.right > d.x - 26) {
         assert(air && d.y < box.top, [dir, x, car.state, i, d.y, box.top].join('/'));
         cleared = true;
       }
-      if (car.done && !a) break;
+      if (cars.every(p => p.done) && !a) break;
     }
     assert(cleared && jumps === 1 && !air && !d.reactions.current);
     checkLimbs(d, d.inkPose());

@@ -168,12 +168,25 @@ void main() { o = texture(u_tex, v_uv) * v_color; }`;
 
 // ---------------------------------------------------------------- frost creeping in from the corners
 export const FROST_VS = `#version 300 es
-in vec2 a_corner;
+layout(location = 0) in vec2 a_corner;
 uniform vec2 u_res;
 out vec2 v_p;
 void main() {
   v_p = (a_corner + 0.5) * u_res;
   gl_Position = vec4(a_corner * 2.0 * vec2(1.0, -1.0), 0.0, 1.0);
+}`;
+
+// 与承雪面共用上圆角；只清除实体内部，保留沿弧滚下的雪。
+export const DOCK_FS = `#version 300 es
+precision highp float;
+in vec2 v_p;
+uniform vec2 u_res;
+uniform float u_radius;
+out vec4 o;
+void main() {
+  vec2 d = max(vec2(0.0), vec2(u_radius - min(v_p.x, u_res.x - v_p.x), u_radius - v_p.y));
+  float edge = u_radius - length(d);
+  o = vec4(0.0, 0.0, 0.0, smoothstep(-0.5, 0.0, edge));
 }`;
 export const FROST_FS = `#version 300 es
 precision highp float;

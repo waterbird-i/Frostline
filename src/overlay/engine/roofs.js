@@ -3,6 +3,8 @@
 // Heights are in DIP. Snow behaves like a cohesive granular material: it settles to an angle of repose,
 // slides off rounded window corners, spills over the ends in clumps and flies off when a window is jerked.
 
+import { DockRim } from './dockRim.js';
+
 export const CELL = 2.5;          // DIP per column
 const SLOPE = 1.2;                // max stable surface slope (rise / run)
 const EDGE_HOLD = 1.8;            // how much snow clings at the very end of a ledge
@@ -44,6 +46,7 @@ export class Roof {
     this.depth = 0.5;
     this.radius = 0;
     this.dock = null;
+    this.rim = null;
     this.n = 0;
     this.h = new Float32Array(0);
     this.drop = new Float32Array(0);
@@ -61,13 +64,32 @@ export class Roof {
     this.spillL = 0; this.spillR = 0;
     this.melting = false;
     this.mass = 0;
-    this.plow = null;
+    this.spans = [{ start: 0, end: 0, first: 0, last: -1, onDock: false, plow: null }];
     this.visible = true;
     this.lastSeen = 0;
   }
 
   setGeometry(w, radius, onSpill, dock = null) {
     const n = Math.max(3, Math.floor(w / CELL) + 1);
+    if (dock && !(dock.start >= 0 && dock.start < dock.end && dock.end <= w && dock.drop < 0)) dock = null;
+    const changed = this.dock?.start !== dock?.start || this.dock?.end !== dock?.end || this.dock?.drop !== dock?.drop;
+    if (changed || (dock && w !== this.w)) {
+      // 几何改变前把途中已扣除的雪结算到原来一侧，避免重建圆角时丢失或重复落地。
+      if (this.rim) for (const side of this.rim.sides) this.rim.land(side);
+      // 台阶移动或收起时，旧车就地退场，不能沿旧路线跳到新的基底。
+      for (const { plow } of this.spans) if (plow) {
+        plow.abort = true;
+        plow.finish();
+      }
+      const edges = dock ? [0, dock.start, dock.end, w] : [0, w];
+      this.spans = edges.slice(1).map((end, i) => ({
+        start: edges[i], end, first: Math.ceil(edges[i] / CELL),
+        last: i === edges.length - 2 ? n - 1 : Math.ceil(end / CELL) - 1, onDock: i === 1, plow: null,
+      }));
+    } else if (!dock) {
+      this.spans[0].end = w;
+      this.spans[0].last = n - 1;
+    }
     if (n !== this.n) {
       const h = new Float32Array(n);
       const keep = Math.min(n, this.n);
@@ -92,9 +114,9 @@ export class Roof {
       this.radius = -1;
     }
     this.w = w;
-    if (radius !== this.radius || this.dock?.start !== dock?.start ||
-        this.dock?.end !== dock?.end || this.dock?.drop !== dock?.drop) {
+    if (radius !== this.radius || changed) {
       this.dock = dock;
+      this.rim = dock ? new DockRim(this) : null;
       this.radius = radius;
       this.drop = new Float32Array(n);
       for (let i = 0; i < n; i++) this.drop[i] = this.cornerDrop(this.colX(i));
@@ -102,6 +124,13 @@ export class Roof {
   }
 
   colX(i) { return Math.min(i * CELL, this.w); }
+
+  get plow() { return this.spans.length === 1 ? this.spans[0].plow : null; }
+
+  spanAt(lx) {
+    if (!this.dock) return this.spans[0];
+    return this.spans[lx < this.dock.start ? 0 : lx < this.dock.end ? 1 : 2];
+  }
 
   cornerDrop(lx) {
     if (this.dock) return lx >= this.dock.start && lx < this.dock.end ? this.dock.drop : 0;
@@ -118,18 +147,29 @@ export class Roof {
     const i = Math.floor(f);
     if (i < 0 || i >= this.n) return 0;
     if (i === this.n - 1) return this.h[i];
+    // 台阶落在两列之间时，邻段的雪不能把本段铲刃前的雪人托起来。
+    if (this.dock && this.drop[i] !== this.drop[i + 1]) return this.h[this.spanAt(lx).first > i ? i + 1 : i];
     const t = f - i;
     return this.h[i] * (1 - t) + this.h[i + 1] * t;
   }
 
   baseY(lx) { return this.y + this.cornerDrop(lx); }
-  surfaceY(lx) { return this.y + this.cornerDrop(lx) - this.heightAt(lx); }
+  // 车轮保持水平，承雪、落点和角色脚底使用圆角的实际表面。
+  snowY(lx, height) {
+    return this.rim && this.spanAt(lx).onDock ? this.rim.base(lx) - this.rim.thickness(lx, height) : this.baseY(lx) - height;
+  }
+  surfaceY(lx) { return this.snowY(lx, this.heightAt(lx)); }
+  spaceAt(lx) {
+    const cap = this.cap?.[Math.floor(lx / CELL)] ?? 1;
+    return this.maxH * cap - this.heightAt(lx);
+  }
 
   deposit(lx, mass, radius) {
     if (this.maxH <= 0.5) return;
     const r = Math.max(CELL * 1.01, radius);
-    const i0 = Math.max(0, Math.floor((lx - r) / CELL));
-    const i1 = Math.min(this.n - 1, Math.ceil((lx + r) / CELL));
+    const span = this.spanAt(lx);
+    const i0 = Math.max(span.first, Math.floor((lx - r) / CELL));
+    const i1 = Math.min(span.last, Math.ceil((lx + r) / CELL));
     let wsum = 0;
     for (let i = i0; i <= i1; i++) wsum += Math.max(0, 1 - Math.abs(i * CELL - lx) / r);
     if (wsum <= 0) return;
@@ -156,17 +196,16 @@ export class Roof {
     return m;
   }
 
-  relax(dt, onSpill) {
-    const h = this.h, drop = this.drop, n = this.n;
+  relaxSpan(dt, { first, last, plow }) {
+    const h = this.h, drop = this.drop;
     const step = this.slope * CELL;
-    const plow = this.plow;
     // columns under the plow body are a wall: nothing flows into them
     let wall0 = -1, wall1 = -1;
     if (plow && plow.active) { wall0 = Math.floor(plow.rearLx / CELL); wall1 = Math.ceil(plow.frontLx / CELL); if (wall0 > wall1) { const t = wall0; wall0 = wall1; wall1 = t; } }
     for (let pass = 0; pass < 3; pass++) {
       const fwd = (pass & 1) === 0;
-      for (let k = 0; k < n - 1; k++) {
-        const i = fwd ? k : n - 2 - k;
+      for (let k = first; k < last; k++) {
+        const i = fwd ? k : first + last - 1 - k;
         const j = i + 1;
         const blockedI = i >= wall0 && i <= wall1;
         const blockedJ = j >= wall0 && j <= wall1;
@@ -185,16 +224,23 @@ export class Roof {
     // gentle smoothing keeps the crust soft without erasing the lumpy character.
     // Flux form: every bit that leaves one column lands in its neighbour, so no snow is created or lost.
     const k = Math.min(0.45, dt * this.smooth) * 0.5;
-    if (this.flux.length < n) this.flux = new Float32Array(n);
     const flux = this.flux;
-    for (let i = 0; i < n - 1; i++) {
+    for (let i = first; i < last; i++) {
       flux[i] = (i >= wall0 - 1 && i <= wall1) ? 0 : k * (h[i] - h[i + 1]);
     }
-    for (let i = 0; i < n - 1; i++) {
+    for (let i = first; i < last; i++) {
       const f = flux[i];
       h[i] -= f;
       h[i + 1] += f;
     }
+  }
+
+  relax(dt, onSpill) {
+    const h = this.h, n = this.n;
+    if (this.flux.length < n) this.flux = new Float32Array(n);
+    // 推雪和沉降共用区间边界，台阶之间只能通过飞出的雪团落雪。
+    for (const span of this.spans) this.relaxSpan(dt, span);
+    if (this.rim && dt > 0) this.rim.step(dt);
     // ends: snow can't hang in mid-air
     if (this.kind === 'window') {
       if (h[0] > EDGE_HOLD) { this.spillL += (h[0] - EDGE_HOLD) * CELL; h[0] = EDGE_HOLD; }
@@ -292,7 +338,7 @@ export class Ledges {
     const g = this.ground;
     const gr = env.ground || { x: 0, y: env.H, w: env.W };
     g.x = gr.x; g.y = gr.y; g.z = -1;
-    // 沿用已有的逐列基底偏移。切换 Dock 时保留同一高度场、雪球和铲车的引用。
+    // 切换 Dock 时沿用已有的高度场和雪球。
     const d = this.clip?.dock;
     const dock = d?.edge === 'bottom' && d.x1 > d.x0 && d.y0 < g.y
       ? { start: d.x0 - g.x, end: d.x1 - g.x, drop: d.y0 - g.y } : null;
@@ -307,7 +353,8 @@ export class Ledges {
     const c = this.clip;
     if (c && (px < c.x0 || px > c.x1 || py < c.y0 || py > c.y1)) return true;
     const d = c?.dock;
-    if (d && px >= d.x0 && px < d.x1 && py >= d.y0 && py < d.y1) return true;
+    if (d && px >= d.x0 && px < d.x1 && py >= d.y0 && py < d.y1 &&
+        (!this.ground.rim || py >= this.ground.rim.base(px - this.ground.x))) return true;
     const ws = this.windows;
     for (let i = 0; i < ws.length; i++) {
       const w = ws[i];
@@ -334,6 +381,7 @@ export class Ledges {
     const g = this.ground;
     const glx = px - g.x;
     if (glx >= 0 && glx <= g.w) {
+      if (g.rim && g.spanAt(glx).onDock && y0 > g.rim.base(glx) + 1) return null;
       const sy = g.surfaceY(glx);
       if (y1 >= sy) return { roof: g, lx: glx, sy };
     }

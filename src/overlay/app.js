@@ -2,7 +2,7 @@
 import { Renderer } from './engine/renderer.js';
 import { Ledges } from './engine/roofs.js';
 import { Particles, T } from './engine/particles.js';
-import { Plow } from './engine/plow.js';
+import { Plow, groundPlows } from './engine/plow.js';
 
 import { Stroke } from './engine/stroke.js';
 import { SnowPlay } from './engine/snowplay.js';
@@ -189,14 +189,14 @@ function pickDir(r) {
   return Math.random() < 0.5 ? 1 : -1;
 }
 
-function triggerPlows(manual) {
-  const busy = new Set(plows.map(p => p.roof));
-  if (manual) for (const p of plows) {
-    if (play.hasMan(p.roof)) p.checkAgain = true;
+function triggerPlows(reason) {
+  const force = reason !== 'timer';
+  if (force) for (const p of plows) {
+    if (play.hasMan(p.roof, p.span)) p.checkAgain = true;
   }
   const cands = ledges.list
-    .filter(r => !busy.has(r) && ((manual && play.hasMan(r)) ||
-      (r.maxH >= 2.5 && r.w > 150 && (manual || r.mass > 60) && visibleFraction(r) > 0.25)))
+    .filter(r => !r.plow && ((force && play.hasMan(r)) ||
+      (r.maxH >= 2.5 && r.w > 150 && (force || r.mass > 60) && visibleFraction(r) > 0.25)))
     .sort((a, b) => Number(play.hasMan(b)) - Number(play.hasMan(a)) || a.z - b.z)
     .slice(0, 8);
   let delay = 0.15;
@@ -208,17 +208,7 @@ function triggerPlows(manual) {
     delay += rand(0.35, 0.7);
   }
   const g = ledges.ground;
-  if (!busy.has(g) && (manual || g.mass > 400)) {
-    const scale = Math.min(3.4, Math.max(1.3, (g.peak || 0) / 17));
-    const dir = Math.random() < 0.5 ? 1 : -1;
-    const man = play.hasMan(g);
-    // 靠近出发边时从屏外驶入，避免整辆车直接出现在伙伴脚下。
-    const distance = dir > 0 ? dodo.lx : g.w - dodo.lx;
-    const near = dodo.visible && dodo.character === 'dodo' && distance < 65 * scale + 80;
-    const leadIn = near ? Math.max(0, 145 - distance) : 0;
-    plows.push(new Plow(g, { dir, scale, delay: man ? 0.15 : delay + 0.2, speed: 170 + 45 * scale,
-      fullPass: man || near, leadIn }));
-  }
+  plows.push(...groundPlows(g, play, dodo, g.dock ? reason === 'manual' : force, delay + 0.2));
 }
 
 function interactive() {
@@ -314,7 +304,7 @@ function onCommand(c) {
       S.active = true;
       // the scheduled plow waits politely until a blizzard has blown over
       if (!c.manual && S.bury > 0) { S.plowAfterBury = true; break; }
-      triggerPlows(!!c.manual);
+      triggerPlows(c.manual ? 'manual' : 'timer');
       break;
     case 'snooze':
       S.active = false;
@@ -352,7 +342,7 @@ function step(dt, elapsed = dt) {
     // after the storm: a few seconds to admire the drifts, then the plows roll in
     if (S.bury <= 0) { S.plowAfterBury = false; S.plowAt = S.time + 6; }
   }
-  if (S.plowAt && S.time >= S.plowAt) { S.plowAt = 0; triggerPlows(true); }
+  if (S.plowAt && S.time >= S.plowAt) { S.plowAt = 0; triggerPlows('storm'); }
 
   // windows (front-to-back) in this display's local DIP space
   const raw = api.windows();
@@ -506,7 +496,9 @@ function step(dt, elapsed = dt) {
   for (const p of plows) p.update(dt, P, ledges, play);
   play.step(dt, P);
   if (set.dodo && S.active && !S.suspended && S.clearing <= 0) {
-    dodo.step(dt, P, ledges.ground.peak > 0.25, !play.drag && !plows.length, play);
+    const g = ledges.ground;
+    const busy = plows.some(p => p.roof !== g || p.span === g.spanAt(dodo.lx));
+    dodo.step(dt, P, g.peak > 0.25, !play.drag && !busy, play);
     if (S.leaving && dodo.events.finished && !S.departed) {
       S.departed = true;
       api.dodo?.('farewell-done');
@@ -515,11 +507,7 @@ function step(dt, elapsed = dt) {
   play.blockers(dodo, plows);
   publishHit();
   if (plows.some(p => p.done)) {
-    const retry = plows.filter(p => p.done && p.checkAgain && !p.abort && play.hasMan(p.roof));
-    plows = plows.filter(p => !p.done);
-    for (const p of retry) {
-      plows.push(new Plow(p.roof, { dir: -p.dir, scale: p.s, delay: 0.15, speed: p.vmax, fullPass: true }));
-    }
+    plows = plows.map(p => p.done ? p.retry(play) : p).filter(Boolean);
   }
   // once the ground is plowed after a blizzard, let the max depth relax back
   if (S.buryLevel > 0 && S.bury <= 0 && ledges.ground.peak < 60 && !plows.length) S.buryLevel = Math.max(0, S.buryLevel - dt * 0.2);
@@ -539,7 +527,7 @@ function anythingVisible() {
   if (S.clearing > 0) return true;
   if (play.drag || play.stacks.some(s => play.present(s)) || dodo.busy || dodo.visible) return true;
   if (P.n > 0 || plows.length || S.frost > 0.004 || S.intensity > 0.002) return true;
-  if (ledges.ground.peak > 0.02) return true;
+  if (ledges.ground.peak > 0.02 || ledges.ground.rim?.sides.some(s => s.slide)) return true;
   for (const r of ledges.list) if (r.peak > 0.02) return true;
   return false;
 }

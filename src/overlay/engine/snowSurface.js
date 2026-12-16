@@ -2,9 +2,8 @@ import { CELL } from './roofs.js';
 
 // 两翼与 Dock 顶各自连通。只比较 baseY 会误把左右两翼当成同一段。
 export function snowSpan(g, x) {
-  if (!g.dock) return [0, g.w];
-  const { start, end } = g.dock;
-  return x < start ? [0, start] : x < end ? [start, end] : [end, g.w];
+  const { start, end } = g.spanAt(x);
+  return [start, end];
 }
 
 // 原雪层渲染的表面起伏。只影响绘制，取雪量和沉降仍由原高度场计算。
@@ -18,7 +17,7 @@ export function crustY(g, x) {
   const j = Math.min(i + 1, g.n - 1);
   const base = g.baseY(x);
   const column = k => crustHeight(g.h[k], g.lumps[k]);
-  if (g.drop[i] !== g.drop[j]) return base - column(g.baseY(g.colX(i)) === base ? i : j);
+  if (g.drop[i] !== g.drop[j]) return g.snowY(x, column(g.baseY(g.colX(i)) === base ? i : j));
   const a = column(i);
-  return base - a - (column(j) - a) * (x / CELL - i);
+  return g.snowY(x, a + (column(j) - a) * (x / CELL - i));
 }

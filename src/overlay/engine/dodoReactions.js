@@ -23,7 +23,7 @@ function heapLead(d, car) {
 
 function approaching(d, car) {
   if (!car?.active || car.abort || car.done || car.roof !== d.ground ||
-      car.state !== 'drive' || car.speed <= 0 || (car.endLx - d.lx) * car.dir < 0) return false;
+      !car.sweeping || car.speed <= 0 || (car.endLx - d.lx) * car.dir < 0) return false;
   const gap = (d.lx - car.frontLx) * car.dir;
   return gap >= -car.speed / 15 && gap <= margin + heapLead(d, car) + 1.06 * car.speed;
 }
@@ -36,20 +36,16 @@ function dodge(d, a, dt, particles) {
     return a.landed < 1.25;
   }
   const { gap, tail, top } = passing(d, car);
-  const gone = car.done || !car.active || g.plow !== car || tail <= 0;
+  const gone = car.done || !car.active || g.spanAt(d.lx).plow !== car || tail <= 0;
   if (!a.u) {
-    if (gone || car.abort || car.state !== 'drive' || (car.endLx - d.lx) * car.dir < 0) return false;
+    if (gone || car.abort || !car.sweeping || (car.endLx - d.lx) * car.dir < 0) return false;
     const extra = heapLead(d, car);
     const eta = (gap - extra) / Math.max(1, car.speed);
     a.ready = ramp(eta, 0.69, 0.39);
     if (eta > 0.31) return true;
     a.start = crustY(g, d.lx);
     a.rise = Math.max(1, 0.31 * car.speed + extra);
-    // 车身中心会跨 Dock 台阶，提前为这次行程内可能出现的最高车顶留出净空。
-    const reach = 34 * car.s + margin;
-    const dock = g.dock;
-    const drop = dock && d.lx + reach >= dock.start && d.lx - reach < dock.end ? dock.drop : 0;
-    a.peak = Math.min(a.start - 54, g.y + drop - 43 * car.s - 10);
+    a.peak = Math.min(a.start - 54, g.baseY(d.lx) - 43 * car.s - 10);
     dust(particles, d.x, a.start, 10);
   }
   if (!gone && a.descent == null) {
@@ -232,7 +228,7 @@ export class DodoReactions {
   }
 
   step(dt, play, particles) {
-    const d = this.d, car = d.ground.plow;
+    const d = this.d, car = d.ground.spanAt(d.lx).plow;
     const man = this.invitation;
     this.invitation = null;
     if (this.current?.kind !== 'dodge' && approaching(d, car) && this.lastCar !== car) {

@@ -42,8 +42,9 @@ export class SnowPlay {
   }
 
   onSnow(roof, lx, y, fast = false) {
-    return lx >= 0 && lx <= roof.w && roof.heightAt(lx) > 0.15 &&
-      y >= roof.surfaceY(lx) - (fast ? 6 : 3) && y <= roof.baseY(lx) + (fast ? 3 : 0) &&
+    const base = roof.snowY(lx, 0);
+    return lx >= 0 && lx <= roof.w && base - roof.surfaceY(lx) > 0.15 &&
+      y >= roof.surfaceY(lx) - (fast ? 6 : 3) && y <= base + (fast ? 3 : 0) &&
       this.snowVisible(roof, lx, y);
   }
 
@@ -60,16 +61,18 @@ export class SnowPlay {
     return s.roof === this.ledges.ground || this.ledges.roofs.get(s.roof.id) === s.roof;
   }
 
-  hasMan(roof) {
-    return this.stacks.some(s => s.roof === roof && s.balls.length === 3);
+  hasMan(roof, span) {
+    return this.stacks.some(s => s.roof === roof && s.balls.length === 3 && (!span || roof.spanAt(s.lx) === span));
   }
 
   roll(roof, lx, dir, stack, y) {
-    if (this.drag || roof.plow?.active) return null;
+    const span = roof.spanAt(lx);
+    if (this.drag || span.plow?.active) return null;
     if (!stack || stack.roof !== roof || stack.balls.length !== 1 || stack.fall || !this.stacks.includes(stack)) {
       stack = this.stacks.find(s => s.roof === roof && !s.fall && s.balls.length === 1 &&
         Math.abs(s.lx - lx) <= s.balls[0].r + 5 && this.visible(s, s.balls[0]) && this.connected(roof, s.lx, lx, y));
     }
+    if (stack && roof.spanAt(stack.lx) !== span) return null;
     if (!stack && this.stacks.reduce((n, s) => n + s.balls.length, 0) >= MAX_BALLS) {
       // 已关闭或停放的窗口不能长期占满额度。正常切换空间仍保留其上的雪球。
       const parked = this.stacks.findIndex(s => !this.present(s));
@@ -84,8 +87,9 @@ export class SnowPlay {
     // 只取上一采样点所在的一列，左右镜像。取雪深度最多到指针下一格，
     // 防止深槽在 relax 时拉低前方雪面，让同一笔误判为离雪。
     const col = Math.round(lx / CELL) - dir;
+    if (col < span.first || col > span.last) return null;
     const u = roof.colX(col);
-    const reserve = Math.max(0, roof.baseY(u) - y - CELL);
+    const reserve = Math.max(0, roof.snowY(u, 0) - y - CELL);
     const limit = Math.min(MAX_MASS - mass, (roof.h[col] - reserve) * CELL);
     const take = r < MAX_RADIUS && limit > 0 && this.snowVisible(roof, u, y)
       ? roof.scoop(u, u, PICKUP, limit) : 0;
@@ -116,8 +120,9 @@ export class SnowPlay {
     const x = roof.x + s.lx;
     let foot = roof.surfaceY(s.lx);
     // 铲子推来的雪堆不能把雪人顶到铲刃上方。
-    if (roof.plow?.active && s.depth != null) foot = Math.max(foot, roof.baseY(s.lx) - s.depth);
-    s.depth = roof.baseY(s.lx) - foot;
+    const base = roof.snowY(s.lx, 0);
+    if (roof.spanAt(s.lx).plow?.active && s.depth != null) foot = Math.max(foot, base - s.depth);
+    s.depth = base - foot;
     if (s.fall) foot = s.fall.y + balls[0].r * (s.fall.kick ? 0.93 : 1);
     s.foot = foot;
     for (const b of balls) {
@@ -316,6 +321,7 @@ export class SnowPlay {
     for (let i = this.stacks.length - 1; i >= 0; i--) {
       const s = this.stacks[i];
       if (s.roof !== roof || s.balls.length !== 3 || !this.present(s)) continue;
+      if (blade.span && roof.spanAt(s.lx) !== blade.span) continue;
       this.place(s);
       if (!s.balls.some(b => circleMeetsSweep(b.x, b.y, b.r, blade))) continue;
       this.stacks.splice(i, 1);

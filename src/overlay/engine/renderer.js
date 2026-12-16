@@ -1,6 +1,6 @@
 // WebGL2 renderer. Windows are drawn as depth-only occluders, so snow on a window that sits behind
 // another window is hidden exactly where it should be – with one draw call and no CPU clipping.
-import { compile, OCC_VS, OCC_FS, PILE_VS, PILE_FS, SPRITE_VS, SPRITE_FS, FROST_VS, FROST_FS } from './gl.js';
+import { compile, OCC_VS, OCC_FS, PILE_VS, PILE_FS, SPRITE_VS, SPRITE_FS, FROST_VS, FROST_FS, DOCK_FS } from './gl.js';
 import { buildAtlas } from './atlas.js';
 import { T } from './particles.js';
 import { winterSprites } from './winterSprites.js';
@@ -48,6 +48,7 @@ export class Renderer {
     this.pile = compile(gl, PILE_VS, PILE_FS, 'pile');
     this.sprite = compile(gl, SPRITE_VS, SPRITE_FS, 'sprite');
     this.frost = compile(gl, FROST_VS, FROST_FS, 'frost');
+    this.dock = compile(gl, FROST_VS, DOCK_FS, 'dock');
 
     // atlas
     const { canvas: atlas, regions } = buildAtlas();
@@ -169,7 +170,7 @@ export class Renderer {
   buildPiles(roofs) {
     this.pileRanges.length = 0;
     let total = 0;
-    for (const r of roofs) if (r.peak > 0.05 || r.plow) total += r.n * 2;
+    for (const r of roofs) if (r.peak > 0.05 || r.spans.some(span => span.plow)) total += r.n * 2;
     if (total * PILE_FLOATS > this.pileData.length) this.pileData = new Float32Array(total * PILE_FLOATS * 1.5 | 0);
     const d = this.pileData;
     let o = 0, v = 0;
@@ -185,18 +186,23 @@ export class Renderer {
       let i0 = Math.max(0, Math.floor((-r.x - 4) / CELL)), i1 = Math.min(n - 1, Math.ceil((W - r.x + 4) / CELL));
       if (i1 <= i0) continue;
       for (let i = i0; i <= i1; i++) {
-        const lx = r.colX(i);
-        let x = r.x + (!isWin && i === n - 1 ? r.w : lx);
+        let lx = r.colX(i);
         if (r.dock && i > i0 && drop[i] !== drop[i - 1]) {
-          // 两个平台的边缘共用同一横坐标，分开绘制，禁止三角带跨台阶拉出斜线。
-          x = r.x + (drop[i] ? r.dock.start : r.dock.end);
-          d[o - 2 * PILE_FLOATS] = d[o - PILE_FLOATS] = x;
           this.pileRanges.push(start, v - start);
           start = v;
         }
-        const base = r.y + drop[i];
+        // 两侧在同一横坐标各自封口，圆角端点的雪厚恰好为零。
+        if (r.dock) {
+          const span = r.spanAt(lx);
+          if (i === span.first) lx = span.start;
+          else if (i === span.last) lx = span.end;
+        }
+        const x = r.x + (!isWin && i === n - 1 ? r.w : lx);
+        const rim = r.rim && drop[i] !== 0 ? r.rim : null;
+        const base = rim ? rim.base(lx) : r.y + drop[i];
         const raw = h[i];
-        const hv = crustHeight(raw, lumps[i]);
+        const height = crustHeight(raw, lumps[i]);
+        const hv = rim ? rim.thickness(lx, height) : height;
         const hl = i > 0 ? h[i - 1] - drop[i - 1] : raw - drop[i];
         const hr = i < n - 1 ? h[i + 1] - drop[i + 1] : raw - drop[i];
         const slope = (hr - hl) / (2 * CELL);
@@ -328,6 +334,11 @@ export class Renderer {
     // 2) sprites: reset batches, fill
     for (const b of Object.values(this.batches)) b.reset();
     this.buildParticles(P);
+    if (ground.rim) for (const { slide: s, dir } of ground.rim.sides) {
+      if (!s) continue;
+      const size = s.radius * 2.6;
+      this.batches.front.push(ground.x + s.x, s.y, size, size, dir * s.age * 9, 0, this.texRegs[5], 1, 1, 1, 1);
+    }
     if (play) winterSprites(this.batches.ledge, this.reg, play, dodo, time);
     for (const p of plows) p.draw(this.batches.ledge, this.batches.add, this.reg);
 
@@ -389,14 +400,26 @@ export class Renderer {
       if (cp) gl.viewport(0, 0, this.canvas.width, this.canvas.height);
     }
     gl.bindVertexArray(null);
-    // 最后挖掉 Dock 的矩形，连同近景雪花、霜花、阴影和跨边精灵一起避让图标。
+    // 最后清除 Dock 实体，连同近景雪花、霜花、阴影和跨边精灵一起避让图标。
     if (clip?.dock) {
       const d = clip.dock;
       const sx = this.canvas.width / W, sy = this.canvas.height / H;
       const x = Math.floor(d.x0 * sx), y = Math.ceil(d.y1 * sy);
-      gl.scissor(x, this.canvas.height - y, Math.max(0, Math.ceil(d.x1 * sx) - x),
-        Math.max(0, y - Math.floor(d.y0 * sy)));
-      gl.clear(gl.COLOR_BUFFER_BIT);
+      const w = Math.max(0, Math.ceil(d.x1 * sx) - x), h = Math.max(0, y - Math.floor(d.y0 * sy));
+      gl.scissor(x, this.canvas.height - y, w, h);
+      if (ground.rim) {
+        gl.disable(gl.DEPTH_TEST);
+        gl.viewport(x, this.canvas.height - y, w, h);
+        gl.useProgram(this.dock.p);
+        gl.uniform2f(this.dock.u.u_res, d.x1 - d.x0, d.y1 - d.y0);
+        gl.uniform1f(this.dock.u.u_radius, ground.rim.radius);
+        gl.blendFunc(gl.ZERO, gl.ONE_MINUS_SRC_ALPHA);
+        gl.bindVertexArray(this.frostVao);
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+        gl.bindVertexArray(null);
+        gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+        gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+      } else gl.clear(gl.COLOR_BUFFER_BIT);
     }
     if (cp) gl.disable(gl.SCISSOR_TEST);
   }

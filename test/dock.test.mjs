@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { measureDock } from '../src/main/dock.js';
-import { Ledges } from '../src/overlay/engine/roofs.js';
+import { CELL, Ledges } from '../src/overlay/engine/roofs.js';
 import { Dodo } from '../src/overlay/engine/dodo.js';
-import { Plow } from '../src/overlay/engine/plow.js';
+import { Plow, groundPlows } from '../src/overlay/engine/plow.js';
 import { PLOW } from '../src/overlay/engine/atlas.js';
 import { Particles, T } from '../src/overlay/engine/particles.js';
 import { Stroke } from '../src/overlay/engine/stroke.js';
@@ -84,7 +84,135 @@ test('分数缩放用实际帧缓冲大小裁剪，雪面三角带在两处台�
   for (const [i, x] of [[2, bottom.x0], [4, bottom.x1]]) {
     assert.equal(renderer.pileData[(ranges[i]-1)*7], x);
     assert.equal(renderer.pileData[ranges[i]*7], x);
-    assert.equal(Math.abs(renderer.pileData[(ranges[i]-1)*7+1] - renderer.pileData[(ranges[i]+1)*7+1]), 72);
+    const left = (ranges[i] - 1) * 7, right = (ranges[i] + 1) * 7;
+    assert(Math.abs(Math.abs(renderer.pileData[left + 1] - renderer.pileData[right + 1]) - (72 - g.rim.radius)) < 1e-4);
+    assert.equal(renderer.pileData[(i === 2 ? right : left) + 4], 0);
+  }
+});
+
+test('不同尺寸和分数边界的两端均贴圆弧变薄，圆角外能承雪，实体内不反穿', () => {
+  const { l, g, sync, play } = setup();
+  for (const [x0, x1, height] of [[173.5, 889.2, 42], [301, 908, 72], [33, 1161, 142], [505, 530, 65]]) {
+    const y0 = g.y - height;
+    sync({ ...bottom, x0, x1, y0 });
+    const { radius: r, sides } = g.rim;
+    g.h.fill(18);
+    assert(r > 0 && r <= (x1 - x0) / 2);
+    for (const { edge, dir } of sides) {
+      let previous = 0;
+      for (let k = 0; k <= 20; k++) {
+        const d = r * k / 20, x = edge - dir * d;
+        const base = g.rim.base(x), thickness = g.rim.thickness(x, 18);
+        assert(Math.abs((base - y0 - r) ** 2 + (r - d) ** 2 - r ** 2) < 1e-6);
+        assert(thickness >= previous && thickness <= d * 1.35 + 1e-6);
+        assert(g.rim.thickness(x, 190) <= d * 1.35 + 1e-6);
+        previous = thickness;
+        if (!k) { assert.equal(thickness, 0); continue; }
+        const sy = g.surfaceY(x);
+        assert(Math.abs(sy - base + thickness) < 1e-6);
+        assert(!l.occluded(x, base - .01, -1) && l.occluded(x, base + .01, -1));
+        assert.equal(l.hit(x, y0 - 60, sy - .01), null);
+        assert.equal(l.hit(x, sy - .1, sy).sy, sy);
+        assert.equal(l.hit(x, base + 2, g.y + 1), null);
+        if (thickness > 1) assert(play.onSnow(g, x, sy + .5));
+      }
+    }
+  }
+  for (const dock of [null, { ...bottom, edge: 'left' }, { ...bottom, edge: 'right' }]) {
+    sync(dock);
+    assert(!g.rim && g.spans.length === 1);
+    assert.equal(g.surfaceY(540), g.y - 18);
+  }
+});
+
+function snowMass(g, span) {
+  return g.h.slice(span.first, span.last + 1).reduce((m, h) => m + h, 0) * CELL;
+}
+
+test('自然积雪只在新增积累时脱落，沿弧滑出后下坠，两侧落地与途中雪量逐帧守恒', () => {
+  for (const fps of [15, 60, 120]) {
+    const { g } = setup();
+    const [left, top, right] = g.spans;
+    g.h.fill(6, top.first, top.last + 1);
+    g.relax(1/fps);
+    assert(g.rim.sides.every(s => !s.slide));
+    g.h.fill(18, top.first, top.last + 1);
+    const before = snowMass(g, top), counts = [0, 0], fallen = [0, 0];
+    const xs = [Infinity, -Infinity];
+    for (let i = 0; i < fps * 12; i++) {
+      g.relax(1/fps);
+      let moving = 0;
+      for (const [j, { dir, edge, slide }] of g.rim.sides.entries()) {
+        if (!slide) continue;
+        if (!slide.age) counts[j]++;
+        moving += slide.mass;
+        assert(slide.mass > 0 && slide.mass <= 24.001);
+        assert((slide.x - xs[j]) * dir >= 0);
+        xs[j] = slide.x;
+        if (slide.vy) {
+          assert((slide.x - edge) * dir >= slide.radius - 1e-6);
+          assert(slide.y >= g.rim.base(edge));
+          fallen[j]++;
+        } else if (g.spanAt(slide.x) === top) {
+          assert(slide.y < g.rim.base(slide.x));
+        }
+      }
+      assert(Math.abs(g.mass + moving - before) < .002);
+    }
+    assert.deepEqual(counts, [1, 1]);
+    assert(fallen.every(n => n > 0));
+    for (const span of [left, right]) assert(Math.abs(snowMass(g, span) - 24) < .002);
+    assert(Math.abs(before - snowMass(g, top) - 48) < .002);
+    g.h.fill(28, top.first, top.last + 1);
+    g.relax(1/fps);
+    assert(g.rim.sides.every(s => s.slide));
+  }
+});
+
+test('一侧积雪只落向本侧，途中隐藏 Dock 只结算一次，下方淹没或无余地时不滑落', () => {
+  for (const dir of [-1, 1]) {
+    const { g, sync } = setup();
+    const [left, top, right] = g.spans;
+    const wing = dir < 0 ? left : right, opposite = dir < 0 ? right : left;
+    const first = dir < 0 ? top.first : top.last - 24;
+    g.h.fill(26, first, first + 25);
+    const before = snowMass(g, top);
+    g.relax(1/60);
+    assert.deepEqual(g.rim.sides.map(s => !!s.slide), [dir < 0, dir > 0]);
+    sync(null);
+    sync(null);
+    assert(Math.abs(snowMass(g, wing) - 24) < .001 && snowMass(g, opposite) === 0);
+    assert(Math.abs(snowMass(g, g.spans[0]) - before) < .001);
+    sync({ ...bottom, x0: 6, x1: g.w - 6 });
+    g.h.fill(28); g.relax(1/60);
+    assert(!g.rim.sides.some(s => s.slide));
+    sync(bottom);
+    g.h.fill(90); g.relax(1/60);
+    assert(!g.rim.sides.some(s => s.slide));
+    g.maxH = 18;
+    g.h.fill(18); g.relax(1/60);
+    assert(!g.rim.sides.some(s => s.slide));
+  }
+});
+
+test('Dock 车双向卸雪只把已扣的一小团送到同侧底面，不产生第二份实心抛射物', () => {
+  for (const dir of [-1, 1]) {
+    const { g, l, play, p } = setup();
+    const [left, top, right] = g.spans;
+    g.h.fill(18, top.first, top.last + 1);
+    const car = new Plow(g, { span: top, dir, scale: 1.5, speed: 240, delay: 0, fullPass: true });
+    let carried = 0;
+    for (let i = 0; i < 360; i++) {
+      g.relax(1/60);
+      car.update(1/60, p, l, play);
+      const slide = g.rim.sides.find(s => s.dir === dir).slide;
+      if (slide?.age === 0) carried += slide.mass;
+      assert.equal(p.counts[T.CLUMP], 0);
+    }
+    assert(car.done && carried > 0 && carried <= 32);
+    assert(Math.abs(snowMass(g, dir < 0 ? left : right) - carried) < .002);
+    assert.equal(snowMass(g, dir < 0 ? right : left), 0);
+    assert(snowMass(g, top) < .1);
   }
 });
 
@@ -110,7 +238,7 @@ test('双角色脚下不取跨台阶的平均值，中央与两侧投球都能�
     const d = new Dodo(g);
     g.h.fill(11);
     d.character = character; d.lx = d.goal = x; d.walkAt = Infinity;
-    assert.equal(d.y, g.baseY(x) - 11);
+    assert.equal(d.y, g.surfaceY(x));
     assert.equal(d.request(), 'ready');
     assert.equal(g.baseY(d.source), g.baseY(d.goal));
     let held = false, flying = false;
@@ -145,23 +273,137 @@ for (const [region, from] of [['左侧', 45], ['中央', 460], ['右侧', 955]])
   });
 }
 
-test('铲车双向越过两处台阶，车轮与三处雪人的承载随同一基底变化', () => {
+function snowman(play, g, lx) {
+  const s = { roof: g, lx, balls: [13, 10, 8].map(r => ({ r, mass: Math.PI * r * r })) };
+  play.stacks.push(s);
+  play.place(s);
+  return s;
+}
+
+test('左右屏底与 Dock 顶三车双向清扫，入场、行驶、卸雪和退场都不越阶', () => {
   for (const dir of [-1, 1]) {
     const { l, g, p, play } = setup();
-    for (const lx of [110, 620, 1050]) {
-      const s = { roof: g, lx, balls: [13, 10, 8].map(r => ({ r, mass: Math.PI*r*r })) };
-      play.stacks.push(s); play.place(s);
-      assert.equal(s.foot, g.baseY(lx));
+    g.h.fill(12);
+    assert.deepEqual(g.spans.map(s => [s.start, s.end]), [[0, 301], [301, 908], [908, 1200]]);
+    const cars = g.spans.map(span => new Plow(g, { span, dir, scale: 1.9, speed: 410, delay: 0, fullPass: true }));
+    const men = [110, dir > 0 ? 330 : 879, 1050].map(x => snowman(play, g, x));
+    let together = false;
+    for (let i = 0; i < 550 && cars.some(c => !c.done); i++) {
+      for (const [j, car] of cars.entries()) {
+        const others = play.stacks.filter(s => s !== men[j]);
+        car.update(1/60, p, l, play);
+        assert(others.every(s => play.stacks.includes(s)));
+        if (!car.active) continue;
+        const { start, end } = car.span, box = car.bodyBounds();
+        assert.equal(car.world(32, PLOW.GROUND, {}).y, j === 1 ? 628 : 700);
+        if (start > 0) assert(box.left >= start - 1e-6);
+        if (end < g.w) assert(box.right <= end + 1e-6);
+      }
+      together ||= cars.every(c => c.state === 'drive');
     }
-    const car = new Plow(g, { dir, scale: 1.3, speed: 410, delay: 0, fullPass: true });
-    const bases = new Set();
-    for (let i = 0; i < 550 && !car.done; i++) {
+    assert(together && cars.every(c => c.done && !c.span.plow));
+    assert.equal(play.stacks.length, 0);
+    assert(g.h.every(h => h < 0.1));
+  }
+});
+
+test('单车只读写本段雪柱，分数列边界按本段高度卸雪，邻段雪人不受影响', () => {
+  for (const dir of [-1, 1]) for (const j of [0, 1, 2]) {
+    const { l, g, p, play, sync } = setup();
+    sync({ ...bottom, y0: 692 });
+    g.h.fill(125);
+    const span = g.spans[j], edge = dir > 0 ? span.end : span.start;
+    const car = new Plow(g, { span, dir, scale: 1.3, speed: 350, delay: 0, fullPass: true });
+    const other = edge > 0 && edge < g.w ? snowman(play, g, edge + dir) : null;
+    snowman(play, g, span.start + 0.1);
+    snowman(play, g, span.end - 0.1);
+    const dumped = [];
+    car.eject = (_p, x, y) => { if (x === edge + dir * 2) dumped.push(y); };
+    for (let i = 0; i < 450 && !car.done; i++) {
+      g.relax(1/60);
       car.update(1/60, p, l, play);
-      if (car.state !== 'drive') continue;
-      const q = car.world(32, PLOW.GROUND, {});
-      assert.equal(q.y, g.baseY(q.x)); bases.add(q.y);
     }
-    assert.deepEqual([...bases].sort(), [628, 700]);
-    assert(car.done && !play.stacks.length);
+    assert(car.done && dumped.length > 0);
+    const base = g.baseY(span.start);
+    assert(dumped.every(y => y >= base - car.bladeH && y < base));
+    assert.deepEqual(play.stacks, other ? [other] : []);
+    assert(g.h.every((h, i) => i < span.first || i > span.last ? h === 125 : h < 0.1));
+  }
+});
+
+test('两翼朝侧壁卸雪时雪粉散开，真实粒子不会从 Dock 下方回填到顶面', () => {
+  const { g, l, p, play } = setup();
+  const [left, top, right] = g.spans;
+  g.h.fill(16);
+  g.h.fill(0, top.first, top.last + 1);
+  const cars = [left, right].map(span => new Plow(g, {
+    span, dir: span === left ? 1 : -1, scale: 1.3, speed: 230, delay: 0, fullPass: true,
+  }));
+  let sprayed = false;
+  for (let i = 0; i < 360; i++) {
+    p.step(1/60, { ...env, t: i/60, wind: 0, ledges: l, depositMul: 1 });
+    g.relax(1/60);
+    for (const car of cars) car.update(1/60, p, l, play);
+    if (cars.some(c => c.state === 'dump') && p.counts[T.POWDER]) sprayed = true;
+  }
+  assert(sprayed && cars.every(c => c.done));
+  assert(g.h.slice(top.first, top.last + 1).every(h => h === 0));
+});
+
+test('自动按各段宽度分摊雪量阈值，只给达标且空闲的区间派车', () => {
+  const { g, play } = setup();
+  const dispatch = () => groundPlows(g, play, {}, false, 0);
+  g.h.fill(0.3);
+  assert.equal(dispatch().length, 0);
+  const [left, top, right] = g.spans;
+  g.h.fill(0.4, left.first, left.last + 1);
+  assert.deepEqual(dispatch().map(c => c.span), [left]);
+  g.h.fill(0.4);
+  assert.deepEqual(dispatch().map(c => c.span), [top, right]);
+  assert.equal(dispatch().length, 0);
+  for (const span of g.spans) span.plow.finish();
+  assert.equal(dispatch().length, 3);
+});
+
+test('手动派车覆盖薄雪和无雪的雪人，滚球、脚底和反向补铲只看本段', () => {
+  const { g, play, p, l } = setup();
+  const [left, top, right] = g.spans;
+  const man = snowman(play, g, 307);
+  g.h[left.first + 10] = 0.01;
+  const cars = groundPlows(g, play, {}, true, 0);
+  assert.deepEqual(cars.map(c => c.span), [left, top]);
+  for (const c of cars) c.update(0.2, p, l, play);
+  const other = snowman(play, g, 960);
+  g.h.fill(10);
+  play.step(1/60);
+  assert.equal(man.foot, g.rim.base(man.lx));
+  assert.equal(other.foot, 690);
+  assert.equal(play.roll(g, 410, 1, null, 624), null);
+  assert(play.roll(g, 1070, 1, null, 696));
+  for (const c of cars) { c.checkAgain = true; c.finish(); }
+  assert.equal(cars[0].retry(play), null);
+  const retry = cars[1].retry(play);
+  assert.equal(retry.span, top);
+  assert.equal(retry.dir, -cars[1].dir);
+  assert(!left.plow && !right.plow);
+});
+
+test('窄段跳过，切换 Dock 立即撤掉旧车，隐藏、侧置和无 Dock 仍是整段单车', () => {
+  const { g, play, sync } = setup();
+  sync({ ...bottom, x0: 90, x1: 1090 });
+  g.h.fill(12);
+  const dispatch = () => groundPlows(g, play, {}, true, 0);
+  const cars = dispatch();
+  assert.deepEqual(cars.map(c => c.span), [g.spans[1]]);
+  sync(null);
+  assert(cars[0].done && cars[0].abort);
+  for (const dock of [null, { ...bottom, edge: 'left' }, { ...bottom, edge: 'right' }]) {
+    sync(dock);
+    const [car] = dispatch();
+    assert.equal(g.plow, car);
+    assert.equal(car.span.end - car.span.start, g.w);
+    assert.equal(dispatch().length, 0);
+    car.finish();
+    assert.equal(g.plow, null);
   }
 });
