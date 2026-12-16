@@ -79,10 +79,10 @@ jobs:
           done
           ls -lh upload
           if ! gh release view "$tag" >/dev/null 2>&1; then
-            gh release create "$tag" --title "雪栖 ${tag}" --notes-file "$notes"
+            gh release create "$tag" --title "雪栖 ${tag}" --notes-file "$notes" --draft
           fi
-          gh release edit "$tag" --title "雪栖 ${tag}" --notes-file "$notes"
-          gh release view "$tag" --json assets -q '.assets[].name' | while IFS= read -r name; do
-            [ -n "$name" ] && gh release delete-asset "$tag" "$name" -y
+          gh release edit "$tag" --title "雪栖 ${tag}" --notes-file "$notes" --draft=false
+          gh release view "$tag" --json assets -q '.assets[].apiUrl' | while IFS= read -r url; do
+            [ -n "$url" ] && gh api -X DELETE "${url#https://api.github.com}"
           done
           gh release upload "$tag" upload/*
