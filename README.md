@@ -1,151 +1,95 @@
-# Frostline
+# 雪栖
 
-English · [简体中文](README.zh-CN.md)
+雪花落在窗口和屏幕底部，顺着边缘慢慢堆起来。慢慢划过积雪能滚出雪球，快速一扫就扬起雪花。把三颗雪球叠成雪人，还能看 Dodo 用脚背、脑门或天线把雪球送向远处。
 
-[![Website](https://img.shields.io/badge/Website-yorben.me-08090d?style=flat-square&logo=safari)](https://yorben.me/frostline/)
-[![Homebrew](https://img.shields.io/badge/Homebrew-cask-FBB040?style=flat-square&logo=homebrew)](https://github.com/Yvsleyen00941/homebrew-tap)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square)](LICENSE)
-[![Platform](https://img.shields.io/badge/Platform-macOS%20·%20Windows-lightgrey?style=flat-square)](https://yorben.me/frostline/)
+雪栖是 [waterbird-i 维护的个人项目](https://github.com/waterbird-i/Frostline)，基于 Yorben Vander Sleyen 的 [Frostline](https://github.com/Yvsleyen00941/Frostline) 改编，沿用 [MIT 许可证](LICENSE)。仓库沿用 Fork 的原名。**请从本仓库源码运行或构建雪栖。** 原作者发布的安装包、商店版和 Homebrew 包对应原作。
 
-Snow piles up on your windows. A little red plow comes to clear it.
+![模拟桌面上，红色铲雪车正沿着窗口和屏幕底部清雪](docs/plows.webp)
 
-<a href="https://apps.microsoft.com/detail/9nzhkqnk4cg5?referrer=appbadge&mode=direct"><img src="https://get.microsoft.com/images/en-us%20dark.svg" width="200" alt="Download from the Microsoft Store"></a>
+*演示中的窗口和文件夹均为虚构内容。雪景、铲雪车和图标由应用绘制。*
 
-**Download v0.1.1:** [Microsoft Store](https://apps.microsoft.com/detail/9nzhkqnk4cg5?referrer=appbadge&mode=direct) · [Windows installer](https://github.com/Yvsleyen00941/Frostline/releases/download/v0.1.1/Frostline-Windows-x64-Setup-v0.1.1.exe) · [Windows portable](https://github.com/Yvsleyen00941/Frostline/releases/download/v0.1.1/Frostline-Windows-x64-Portable-v0.1.1.exe) · [Mac (Apple silicon)](https://github.com/Yvsleyen00941/Frostline/releases/download/v0.1.1/Frostline-macOS-arm64-v0.1.1.dmg) · [Mac (Intel)](https://github.com/Yvsleyen00941/Frostline/releases/download/v0.1.1/Frostline-macOS-x64-v0.1.1.dmg) · free, no account
+## 试试滚雪球
 
-Frostline is a free, open-source snow app for Mac and Windows. It lets it snow on your desktop, for real. Flakes land on the top edge of every open window and pile up
-into soft, lumpy drifts that hang over the edge. They slide off rounded corners, fly off when you fling a window
-and get brushed away by your cursor. Every so often a small red snowplow pops onto each ledge, shoves the snow
-along with its blade and dumps it over the side.
+1. 点击「来场暴风雪」，等窗沿或屏幕底部铺上一层白雪。暴风雪结束几秒后会自动派车。
+2. 不用按键，沿白色积雪横向慢划一段。雪球滚过的地方会变薄。移开鼠标，到另外两段雪面重复。快速划过仍然能扫雪。
+3. 把指针移到球心，等浅蓝色虚线出现，按住左键拖到另一颗球正上方。看到落点提示后松手。两颗球可以拆开，第三颗叠上去时会变成雪人。
+4. 点击「派出铲雪车」。只有驶到同一条窗沿或地面、铲刃碰到雪人时，雪人才会散成雪花。
+5. 在「天气」点「让 Dodo 扔雪球」。Dodo 从脚下的积雪取材，没雪时会提示你先下雪。右侧开关可以单独隐藏伙伴。
+6. 点「换伙伴」打开图鉴，选择黑白简笔画 Dodo 或戴绿围巾的渡渡鸟。点击角色立即切换，重启后保留选择。没有选过时默认使用 Dodo。
 
-![A Mac desktop after a blizzard: deep rolling drifts along the bottom, snow on every window, and four snowplows at work](docs/plows.webp)
+黑白 Dodo 还会留意身边的动静。沿着它脚下那段雪面慢慢滚来一颗雪球，它会低头目送，有约四分之一的机会在鞋尖碰到球时踢回去。第三颗球放稳后，如果雪人和它之间没有 Dock 台阶或其他雪球挡路，它会走到旁边合影。铲雪车靠近时，它会先蹲下，等车尾经过再落地。图鉴里可以重播「铲车来了」「雪球靠近」和「雪人诞生」，其中「雪球靠近」会把两种反应都演一遍。
 
-<sub>The windows in these pictures are a made-up desktop. The snow, the plows and the folder icons are Frostline's own.</sub>
+雪景本身始终允许鼠标穿透。只有指针停在可拖的球心或黑白 Dodo 的脸中央时，才会临时出现一个不抢焦点的命中区域。关闭「设置 → 用鼠标拨雪」可同时停用滚雪、扫雪和拖放。跨屏拖动会取消，清空积雪或暂停会移除雪球和雪人。
 
-This is version 0.1, the first public version, for macOS and Windows.
+选择黑白 Dodo 并开启伙伴后，启动雪栖时会看到「我来了！」。歇脚时 Dodo 会随机播放「待机中~」。按住它的脸拖动即可「起飞！」，松开后会下落，碰到地面或 Dock 顶的雪面时再播放「着陆~」。没有积雪时也可拖动，雪球仍需从积雪中取材。收起面板不影响伙伴，正常退出雪栖时才会播放「拜拜啦~」。
 
-## Install
+## 从菜单栏开始
 
-- **Mac:** download the `.dmg` for your Mac from [Releases](https://github.com/Yvsleyen00941/Frostline/releases/latest):
-  `arm64` for Apple silicon, `x64` for Intel. Open it and drag Frostline to Applications.
-- **Windows:** get it from the [Microsoft Store](https://apps.microsoft.com/detail/9nzhkqnk4cg5?referrer=appbadge&mode=direct): it installs without a SmartScreen warning and
-  updates itself. Or download `Frostline-Windows-x64-Setup-v0.1.1.exe` (installs per user, no admin needed) or the
-  portable `.exe`, which runs without installing.
-- **Homebrew:** `brew install --cask Yvsleyen00941/tap/frostline`
+首次打开会显示控制面板。点击 macOS 菜单栏或 Windows 通知区域的雪花即可再次打开。右键点击雪花可以快速清雪、暂停或退出。按 Esc 隐藏面板，雪景会继续运行。
 
-The `.dmg` and `.exe` downloads aren't notarized or code-signed. On a Mac, the first time, go to System Settings → Privacy & Security
-and click Open Anyway. On Windows, SmartScreen may warn you about the `.exe`: click More info → Run anyway. The Microsoft Store
-version is signed by Microsoft, so it doesn't warn. Frostline lives in
-the menu bar (Mac) or the notification area (Windows) and has no Dock or taskbar icon.
+![雪栖首版的天气、文件夹和设置面板](docs/panel.webp)
 
-Step by step: [snow on your Mac desktop](https://yorben.me/guides/snow-on-mac-desktop/) and
-[snow on your Windows desktop](https://yorben.me/guides/snow-on-windows-desktop/).
+*图为首版面板。0.2.0 在「天气」页增加了伙伴开关与玩法提示，并增加「图鉴」页。*
 
-Needs macOS 12 or later, or Windows 10/11 (x64). The Windows version is new and has had less testing than
-the Mac one; if something looks off, please [open an issue](https://github.com/Yvsleyen00941/Frostline/issues).
+- **天气**　调整降雪量、积雪速度和风力。点击「来场暴风雪」体验约 20 秒的大雪。可以随时派出铲雪车或清空积雪，也可以暂停 15 分钟、1 小时或到次日早上 8 点。自动清雪间隔可以从 15 分钟调到 3 小时。
+- **图鉴**　点选动作即可离线预览。Dodo 的待机、登场、起飞、着陆和退场使用原客户端的五段动画。黑白 Dodo 散步时会小步走、哼歌走或并脚跳，玩雪时会脚背挑球、脑门顶球或天线弹球。两组各自随机轮换，每组三种都出现后再重新打乱，换轮也不会连着重复。渡渡鸟沿用原来的散步、捧雪和投球。图鉴预览不会消耗桌面积雪或改变轮次，点「在桌面扔雪球」会实际取雪。
+- **文件夹**　先选雪顶、彩灯、礼盒等八种图标中的一种，再拖入文件夹或点击「选择文件夹」。这会更改系统中的文件夹图标。可以逐项还原或全部还原，失败的项目可重试。建议在移动文件夹或移除应用数据前先还原图标。
+- **设置**　选择离开电脑多久后加大雪量，或只在离开时下雪。还可设置背景降雪、四角结霜、鼠标拨雪、晃动窗口抖雪、画质和登录时启动。
 
-## What it does
+| 日常降雪 | 暴风雪 |
+| --- | --- |
+| ![窗沿上的薄雪和屏幕四角的霜花](docs/cozy.webp) | ![密集的雪花和屏幕底部的厚雪](docs/blizzard.webp) |
 
-- **Snow on every window.** Each window's top edge has its own snow, simulated column by column: it settles
-  at a natural angle, rounds over the front edge in scalloped lobes, glints in the light and casts a soft
-  shadow. Snow on a window behind another one stays hidden behind it, the way it would.
-- **It gets deeper over time,** and faster while you're away. Frost creeps in from the screen corners when
-  you've been gone a while.
-- **The plow.** Every hour (you choose: 15 minutes to 3 hours), or whenever you press *Send the plow*, a little
-  red plow drives along every ledge. It pushes a real heap of snow, throws powder off the blade, puffs exhaust
-  and shoves the pile over the end of the window, away from the windows below.
-- **Bury my desktop.** A 20-second blizzard: the screen fills with snow, drifts pile up along the bottom
-  and frost grows over the corners. Then the plows roll in, with a big one for the ground.
-- **Play with it.** Swipe the cursor through the snow on a ledge and it flies off. Fling a window and its snow
-  is thrown off. Flakes swirl around the cursor.
-- **Clear and Snooze.** Melt everything away, or pause the snow for 15 minutes, an hour or until tomorrow.
-- **Christmas folders.** Give folders a winter icon in eight styles: snowcap, fairy lights, gift wrap, cabin,
-  frost, evergreen, candy cane and gingerbread. One click puts the original back.
-- **Every display.** One snow layer per screen, following screens as they're plugged in and out.
+## 本地运行
 
-| A quarter of an hour of snow | Bury my desktop |
-|---|---|
-| ![Windows with snow along their top edges, frost in the corners](docs/cozy.webp) | ![Deep drifts along the bottom of the screen during the blizzard](docs/blizzard.webp) |
+使用 Node.js 22.12 或更高版本及 npm。建议使用 Node.js 24。锁定的 Electron 运行时要求 macOS 13 或更高版本，Windows 打包目标为 x64。
 
-The panel, from the snowflake in the menu bar: weather, folders and settings.
-
-![The Frostline panel: Weather, Folders and Settings](docs/panel.webp)
-
-## Smooth on purpose
-
-Everything is drawn by WebGL2 in one transparent, click-through layer per display.
-
-- The windows on screen are drawn into the depth buffer first, so snow behind a window is hidden with no
-  per-pixel work.
-- Snow drifts are triangle strips with their own shader: anti-aliased crust, blue shading toward the ledge,
-  powdery grain, glints and a contact shadow.
-- Flakes, clumps, powder, exhaust and the plows are instanced sprites from one texture atlas that Frostline
-  paints itself at start-up. There are no image files to scale.
-- Three layers of flakes: far ones fall behind your windows, the middle layer lands and builds the drifts,
-  big soft near flakes only come out in a blizzard.
-
-It runs at your display's full refresh rate (120 Hz on a MacBook Pro, with about 5,000 particles in a blizzard)
-and goes to sleep when there's nothing left to draw. *Settings → Quality* has Balanced (60 fps) and Battery
-(30 fps, half resolution) for older machines.
-
-## Privacy
-
-Frostline reads the position and size of open windows (CoreGraphics on the Mac, the Win32 window list and DWM
-on Windows) so the snow knows where to land. It doesn't read window contents, doesn't need Screen Recording or
-Accessibility permission and never goes online.
-
-## More free apps
-
-Made by the same person. All free and open source.
-
-- **[Hup](https://github.com/Yvsleyen00941/Hup)** (Mac, Windows): a study buddy. Open TikTok or Shorts while you study and a little guy smashes the tab shut. [Website](https://yorben.me/hup/)
-- **[Snow for websites](https://github.com/Yvsleyen00941/frostline-snow)**: Frostline's snow on any website, in one line of code. [Website](https://yorben.me/snow/)
-- **[Veil](https://github.com/Yvsleyen00941/Veil)** (Mac): a focus app. The whole screen freezes over, except the one or two apps you're working in. [Website](https://yorben.me/veil/)
-- **[Rime](https://github.com/Yvsleyen00941/Rime)** (Mac): a PDF reader. Only the page is left, the rest freezes over. [Website](https://yorben.me/rime/)
-- **[Tape](https://github.com/Yvsleyen00941/Tape)** (Mac): a stock ticker in the empty corner beside the Dock. [Website](https://yorben.me/tape/)
-- **[Needle](https://github.com/Yvsleyen00941/Needle)** (Mac): what's playing, in the empty corner beside the Dock. [Website](https://yorben.me/needle/)
-- **[Cockpit](https://github.com/Yvsleyen00941/Cockpit)** (Mac, iPad): your day on one screen. [Website](https://yorben.me/cockpit/)
-- **[Waybill](https://github.com/Yvsleyen00941/Waybill)** (iPad): a delivery game in 3D. [Website](https://yorben.me/waybill/)
-
-## Build it yourself
-
-Needs Node.js 20 or later.
-
-```bash
-npm install
-npm start          # run it
-npm run dev        # with dev logging; the panel stays open
+```sh
+git clone https://github.com/waterbird-i/Frostline.git
+cd Frostline
+npm ci
+npm start
 ```
 
-Installers go to `dist/`:
+- `npm run dev` 开启开发日志，面板失去焦点时保持打开。仅在开发环境使用。
+- `npm test` 运行滚扫与雪量、拖放与碰撞、Dodo、局部命中生命周期、中文时间、天气状态和文件夹错误处理测试。图标测试使用内存模拟，不访问实际用户目录。
+- `python3 dev/serve.py 5318` 启动本地演示服务。在浏览器打开 [模拟桌面](http://127.0.0.1:5318/dev/harness.html) 或 [模拟面板](http://127.0.0.1:5318/dev/panel.html)，可在不修改系统文件夹的情况下查看效果。
 
-```bash
-npm run prep:cross # native FFI binaries for every platform (only needed when cross-building)
-npm run dist:mac   # .dmg for Apple silicon and Intel
-npm run dist:win   # Windows installer + portable .exe (works from a Mac too)
+## 构建
+
+在 Apple 芯片 Mac 上直接生成并打开本机体验包，无需复制到「应用程序」目录。
+
+```sh
+npm run pack:mac
+open "dist-v2/mac-arm64/雪栖.app"
 ```
 
-| Part | Where |
-|---|---|
-| App shell, tray, panel, schedule | `src/main/main.js` |
-| Window list (CoreGraphics / user32 + DWM, via [koffi](https://koffi.dev)) | `src/native/` |
-| Overlay loop | `src/overlay/app.js` |
-| Snow physics: ledges, angle of repose, shedding | `src/overlay/engine/roofs.js` |
-| Particles | `src/overlay/engine/particles.js` |
-| The plow | `src/overlay/engine/plow.js` |
-| Renderer and shaders | `src/overlay/engine/renderer.js`, `gl.js` |
-| Procedural textures (plow, flakes, crystals) | `src/overlay/engine/atlas.js` |
-| Panel | `src/panel/` |
-| Folder icons (`NSWorkspace` on the Mac, `desktop.ini` on Windows) | `src/main/folders.js`, `src/panel/folderArt.js` |
+Mac 构建使用本地临时签名，未经 Apple 公证。构建脚本不会自动发布。
 
-For working on the visuals, `dev/harness.html` runs the overlay in a browser over fake windows you can drag
-(`python3 dev/serve.py 5318`, then open `http://localhost:5318/dev/harness.html`). In the console,
-`__frost.command({type: 'bury'})` starts a blizzard and `__frost.advance(seconds)` fast-forwards. Add
-`?platform=win32&taskbar=bottom` (or `top`, `left`, `right`, `auto` for an auto-hidden one) for a fake Windows
-taskbar. `npm run capture` renders the pictures and the demo clip from `dev/showcase.html`.
+| 命令 | 用途 |
+| --- | --- |
+| `npm run prep:cross` | 跨架构或跨系统打包前补齐 Koffi 原生依赖，单独构建本机 arm64 应用可跳过 |
+| `npm run dist:mac` | 在 Mac 上生成 Apple 芯片与 Intel 两种 `雪栖-macOS-*.dmg` |
+| `npm run dist:win` | 生成 Windows x64 安装版与便携版 `雪栖-Windows-*.exe`，建议在 Windows 上运行 |
 
-## License
+0.2.0 构建产物位于 `dist-v2/`，首版的 `dist/` 会保留。两个版本使用相同应用名和数据目录，体验前请退出已经运行的版本。
 
-MIT. See [LICENSE](LICENSE).
+### 本地复核
 
-Website: https://yorben.me/frostline/
+```sh
+# 在 macOS 上用临时配置测试真实面板、AppKit 命中、模拟指针和异常释放
+node_modules/.bin/electron scripts/verify-v2.js "dist-v2/mac-arm64/雪栖.app/Contents/Resources/app.asar" capture/v2/check
+
+# 通过离屏虚构桌面生成高清阶段图；附加 --frames 可输出每秒 30 帧的连续画面
+node_modules/.bin/electron scripts/capture-v2.js capture/v2/stills
+```
+
+验证脚本使用应用内事件和可控雪量，针对测试进程主动模拟停帧、休眠消息并终止测试渲染进程。它不发送全局鼠标事件，也不截取真实桌面。首版演示仍可通过 `npm run capture -- stills` 复现。
+
+## 与原作的区别
+
+- 使用「雪栖」作为独立应用名。面板、托盘菜单、倒计时、文件夹操作和读屏提示均采用简体中文。系统文件选择器的通用按钮跟随操作系统语言。
+- 应用标识为 `io.github.waterbird-i.xueqi`。设置、运行状态和图标备份分别保存在 macOS 的 `~/Library/Application Support/雪栖/` 或 Windows 的 `%APPDATA%\雪栖\` 下，不迁移原作数据。请避免用两个应用同时更改同一文件夹的图标。
+- 保留原作的 WebGL2 雪景和多显示器覆盖层。应用通过 CoreGraphics 或 Win32 获取窗口位置与大小来计算积雪，无需截取桌面画面。文件夹图标仅在主动选择或拖入文件夹后更改。
+
+主要代码位于 [主进程与托盘](src/main/main.js)、[控制面板](src/panel/)、[文件夹图标](src/main/folders.js)、[窗口信息](src/native/) 和 [雪景引擎](src/overlay/)。

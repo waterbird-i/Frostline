@@ -3,3 +3,4 @@ dist/
 capture/
 .claude/
 .DS_Store
+dist-v2/

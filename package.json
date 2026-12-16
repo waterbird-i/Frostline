@@ -1,21 +1,24 @@
 {
-  "name": "frostline",
-  "productName": "Frostline",
-  "version": "0.1.1",
-  "description": "Snow piles up on your windows. A little red plow comes to clear it.",
+  "name": "xueqi",
+  "productName": "雪栖",
+  "version": "0.2.0",
+  "description": "让雪花在窗口上堆积，等红色铲雪车来清雪。",
   "main": "src/main/main.js",
   "author": {
     "name": "Yorben Vander Sleyen",
     "url": "https://yorben.me"
   },
+  "contributors": ["waterbird-i (https://github.com/waterbird-i)"],
   "license": "MIT",
   "private": true,
   "scripts": {
     "start": "electron .",
     "dev": "electron . --dev",
+    "test": "node --test test/*.test.mjs",
     "assets": "electron scripts/gen-assets.js",
-    "dist:mac": "electron-builder --mac --arm64 --x64",
-    "dist:win": "electron-builder --win",
+    "pack:mac": "electron-builder --mac --arm64 --dir --publish never",
+    "dist:mac": "electron-builder --mac --arm64 --x64 --publish never",
+    "dist:win": "electron-builder --win --publish never",
     "prep:cross": "npm install --no-save --force @koromix/koffi-win32-x64@3.4.0 @koromix/koffi-darwin-x64@3.4.0 @koromix/koffi-darwin-arm64@3.4.0",
     "capture": "electron scripts/capture.js capture"
   },
@@ -27,19 +30,15 @@
     "electron-builder": "^26.18.0"
   },
   "build": {
-    "appId": "com.yorben.Frostline",
-    "productName": "Frostline",
-    "copyright": "© 2026 Yorben Vander Sleyen",
+    "appId": "io.github.waterbird-i.xueqi",
+    "productName": "雪栖",
+    "copyright": "© 2026 Yorben Vander Sleyen · 雪栖由 waterbird-i 维护",
     "directories": {
-      "output": "dist",
+      "output": "dist-v2",
       "buildResources": "build"
     },
-    "files": [
-      "src/**/*",
-      "assets/**/*",
-      "package.json"
-    ],
     "asar": true,
+    "afterPack": "scripts/sign-local-mac.js",
     "asarUnpack": [
       "node_modules/koffi/**",
       "node_modules/@koromix/**"
@@ -50,18 +49,23 @@
       "target": [
         "dmg"
       ],
-      "identity": "-",
+      "identity": null,
       "extendInfo": {
+        "CFBundleDevelopmentRegion": "zh_CN",
         "LSUIElement": true,
         "NSHighResolutionCapable": true
       },
       "files": [
+        "src/**/*",
+        "assets/**/*",
+        "LICENSE",
+        "package.json",
         "!node_modules/@koromix/koffi-win32-*/**"
       ],
-      "minimumSystemVersion": "12.0"
+      "minimumSystemVersion": "13.0"
     },
     "dmg": {
-      "title": "Frostline",
+      "title": "雪栖",
       "contents": [
         {
           "x": 150,
@@ -78,7 +82,7 @@
         "width": 540,
         "height": 380
       },
-      "artifactName": "Frostline-macOS-${arch}-v${version}.${ext}"
+      "artifactName": "雪栖-macOS-${arch}-v${version}.${ext}"
     },
     "win": {
       "icon": "build/icon-win.png",
@@ -97,6 +101,10 @@
         }
       ],
       "files": [
+        "src/**/*",
+        "assets/**/*",
+        "LICENSE",
+        "package.json",
         "!node_modules/@koromix/koffi-darwin-*/**"
       ]
     },
@@ -105,16 +113,16 @@
       "perMachine": false,
       "runAfterFinish": true,
       "createDesktopShortcut": false,
-      "shortcutName": "Frostline",
-      "artifactName": "Frostline-Windows-x64-Setup-v${version}.${ext}"
+      "shortcutName": "雪栖",
+      "artifactName": "雪栖-Windows-x64-Setup-v${version}.${ext}"
     },
     "portable": {
-      "artifactName": "Frostline-Windows-x64-Portable-v${version}.${ext}"
+      "artifactName": "雪栖-Windows-x64-Portable-v${version}.${ext}"
     }
   },
-  "homepage": "https://yorben.me/frostline/",
+  "homepage": "https://github.com/waterbird-i/Frostline",
   "repository": {
     "type": "git",
-    "url": "https://github.com/Yvsleyen00941/Frostline.git"
+    "url": "https://github.com/waterbird-i/Frostline.git"
   }
 }

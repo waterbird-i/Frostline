@@ -1,8 +1,8 @@
 <!doctype html>
-<html>
+<html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<title>Frostline – visual harness</title>
+<title>雪栖 · 雪景调试</title>
 <style>
   html, body { margin: 0; height: 100%; overflow: hidden; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
   #desk { position: fixed; inset: 0; background:
@@ -27,14 +27,14 @@
 </head>
 <body>
 <div id="desk"></div>
-<div class="win" data-id="1" style="left:90px;top:120px;width:560px;height:360px"><div class="bar"><span class="dot r"></span><span class="dot y"></span><span class="dot g"></span>&nbsp; Finder</div><div class="body">Coding · Extensions · Gifs · Marketing</div></div>
+<div class="win" data-id="1" style="left:90px;top:120px;width:560px;height:360px"><div class="bar"><span class="dot r"></span><span class="dot y"></span><span class="dot g"></span>&nbsp; Finder</div><div class="body">代码 · 扩展 · 动图 · 宣传素材</div></div>
 <div class="win dark" data-id="2" style="left:520px;top:300px;width:620px;height:380px"><div class="bar"><span class="dot r"></span><span class="dot y"></span><span class="dot g"></span>&nbsp; Spotify</div><div class="body">Last Christmas — Wham!</div></div>
-<div class="win" data-id="3" style="left:880px;top:90px;width:420px;height:240px"><div class="bar"><span class="dot r"></span><span class="dot y"></span><span class="dot g"></span>&nbsp; Notes</div><div class="body">Buy gifts 🎁</div></div>
-<div id="taskbar"><i></i><i></i><i></i><i></i><span>taskbar</span></div>
+<div class="win" data-id="3" style="left:880px;top:90px;width:420px;height:240px"><div class="bar"><span class="dot r"></span><span class="dot y"></span><span class="dot g"></span>&nbsp; 备忘录</div><div class="body">买礼物 🎁</div></div>
+<div id="taskbar"><i></i><i></i><i></i><i></i><span>任务栏</span></div>
 <canvas id="c"></canvas>
 <div id="ctl">
-  <button data-c="bury">Bury</button><button data-c="plow">Plow</button><button data-c="clear">Clear</button>
-  <button data-c="snooze">Snooze</button><button data-c="wake">Wake</button><button id="idle">Idle: off</button><button id="light">Light bg</button>
+  <button data-c="bury">暴风雪</button><button data-c="plow">派出铲雪车</button><button data-c="dodo">让 Dodo 扔雪球</button><button data-c="clear">清空积雪</button>
+  <button data-c="snooze">暂停降雪</button><button data-c="wake">恢复降雪</button><button id="idle">离开状态：关</button><button id="light">切换浅色背景</button>
 </div>
 <script>
   // ---- mock of the overlay preload API --------------------------------------------------------
@@ -45,6 +45,15 @@
   let mouse = { x: -999, y: -999 };
   addEventListener('mousemove', (e) => { mouse = { x: e.clientX, y: e.clientY }; });
   let drag = null;
+  let ball;
+  document.addEventListener('pointerdown', e => {
+    if (e.button !== 0 || !ball) return;
+    e.preventDefault();
+    document.documentElement.setPointerCapture(e.pointerId);
+    handlers['overlay:drag']({ kind: 'down', id: ball.id, token: 1, x: e.clientX, y: e.clientY });
+  });
+  document.addEventListener('pointerup', e => handlers['overlay:drag']({ kind: 'up', token: 1, x: e.clientX, y: e.clientY }));
+  document.addEventListener('pointercancel', () => handlers['overlay:drag']({ kind: 'cancel', token: 1 }));
   document.addEventListener('mousedown', (e) => {
     const win = e.target.closest('.win');
     if (!win) return;
@@ -53,7 +62,7 @@
   });
   addEventListener('mousemove', (e) => { if (drag) { drag.win.style.left = e.clientX - drag.dx + 'px'; drag.win.style.top = e.clientY - drag.dy + 'px'; } });
   addEventListener('mouseup', () => (drag = null));
-  const settings = { enabled: true, snowfall: 0.42, accumulation: 0.5, wind: 0.3, plowIntervalMin: 60, idleBoost: true, idleOnly: false, idleThresholdMin: 2, backgroundSnow: true, frost: true, cursorInteraction: true, shakeToShed: true, quality: 'high' };
+  const settings = { enabled: true, snowfall: 0.42, accumulation: 0.5, wind: 0.3, plowIntervalMin: 60, idleBoost: true, idleOnly: false, idleThresholdMin: 2, backgroundSnow: true, frost: true, cursorInteraction: true, dodo: true, shakeToShed: true, quality: 'high' };
   const params = new URLSearchParams(location.search);
   for (const [k, v] of params) if (k in settings) settings[k] = isNaN(+v) ? v : +v;
   // ?platform=win32&taskbar=bottom|top|left|right|auto: a fake Windows taskbar. 'auto' is an auto-hidden one
@@ -106,16 +115,18 @@
     setTaskbar: (shown) => { tbShown = shown; placeTaskbar(); },
     cursor: () => ({ ...mouse }),
     on: (ch, cb) => { handlers[ch] = cb; },
+    hit: data => { ball = data.id ? data : null; },
+    dodo: result => { document.querySelector('[data-c=dodo]').textContent = result === 'empty' ? '请先让底部积雪' : '让 Dodo 扔雪球'; },
     stats: (s) => { window.__stats = s; },
     hideMe: () => {},
   };
   document.querySelectorAll('#ctl [data-c]').forEach((b) => b.onclick = () => handlers['overlay:command']({ type: b.dataset.c, manual: true }));
   let idle = false;
-  document.getElementById('idle').onclick = (e) => { idle = !idle; e.target.textContent = 'Idle: ' + (idle ? 'on' : 'off'); handlers['overlay:idle'](idle ? 900 : 0); };
+  document.getElementById('idle').onclick = (e) => { idle = !idle; e.target.textContent = '离开状态：' + (idle ? '开' : '关'); handlers['overlay:idle'](idle ? 900 : 0); };
   document.getElementById('light').onclick = () => document.body.classList.toggle('light');
   if (tbMode === 'auto') {
     const b = document.createElement('button');
-    b.textContent = 'Taskbar';
+    b.textContent = '任务栏';
     b.onclick = () => window.frost.setTaskbar(!tbShown);
     document.getElementById('ctl').appendChild(b);
   }
