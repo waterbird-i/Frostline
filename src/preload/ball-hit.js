@@ -8,6 +8,7 @@ function finish(kind) {
   pointer = null;
   if (kind) ipcRenderer.send('ball:input', kind, token);
   const root = document.documentElement;
+  root.classList.remove('dragging');
   if (root.hasPointerCapture(id)) root.releasePointerCapture(id);
 }
 
@@ -29,6 +30,7 @@ window.addEventListener('pointerdown', e => {
   const root = document.documentElement;
   pointer = e.pointerId;
   try { root.setPointerCapture(pointer); } catch { finish('cancel'); return; }
+  root.classList.add('dragging');
   ipcRenderer.send('ball:input', 'down', token);
 });
 window.addEventListener('pointerup', e => {
@@ -37,6 +39,9 @@ window.addEventListener('pointerup', e => {
 window.addEventListener('pointermove', e => {
   if (e.pointerId === pointer && !(e.buttons & 1)) finish('cancel');
 });
-for (const event of ['pointercancel', 'lostpointercapture', 'blur', 'pagehide']) {
+for (const event of ['pointercancel', 'lostpointercapture']) {
+  window.addEventListener(event, e => { if (e.pointerId === pointer) finish('cancel'); });
+}
+for (const event of ['blur', 'pagehide']) {
   window.addEventListener(event, () => finish('cancel'));
 }

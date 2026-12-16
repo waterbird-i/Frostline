@@ -99,6 +99,51 @@ test('拒绝越界、非整数、超大、旧帧、面板和 Dock 命中', t => 
   update({ y: 884 }); assert.equal(hit.lease, null);
 });
 
+test('Dodo 矩形随角色贴屏、贴 Dock 裁剪，窗口外穿透，拖出后继续捕获', t => {
+  const { hit, o, win, clock, update, input } = setup(t);
+  const box = { id: Number.MAX_SAFE_INTEGER, x: 545, y: 820, width: 76, height: 73 };
+  o.dock = { x: -1433, y: 1110, width: 1030, height: 60 };
+  clock.point = { x: -1222, y: 1109 };
+  update(box);
+  assert.deepEqual(hit.lease.rect, { x: -1255, y: 1045, width: 76, height: 65 });
+  assert(win.ignored && !hit.win.ignored);
+  clock.point.x = -1179;
+  hit.check();
+  assert(!hit.lease && hit.win.ignored);
+  clock.point = { x: -1222, y: 1110 };
+  update(box);
+  assert(!hit.lease);
+  clock.point = { x: -1799, y: 1168 };
+  update({ ...box, x: -9, y: 882 });
+  assert.deepEqual(hit.lease.rect, { x: -1800, y: 1107, width: 67, height: 63 });
+  input('down');
+  clock.point = { x: -1000, y: 1119 };
+  update({ id: undefined });
+  hit.check();
+  assert(hit.lease.down);
+  input('up');
+  assert.equal(win.messages.at(-1)[1].kind, 'up');
+  assert(!hit.lease && hit.win.ignored);
+});
+
+test('Dodo 矩形上限不能借给雪球，尺寸变化、失去捕获和重新命中均可恢复', t => {
+  const { hit, win, update, input } = setup(t);
+  const box = { id: Number.MAX_SAFE_INTEGER, x: 305, y: 345, width: 70, height: 72 };
+  for (const change of [{ width: 120 }, { height: 65.5 }, { width: -2 }, { id: 2, half: 32 }]) {
+    update({ ...box, ...change });
+    assert.equal(hit.lease, null);
+  }
+  update(box);
+  update({ ...box, height: 61 });
+  assert.equal(hit.win.getBounds().height, 61);
+  input('down');
+  input('cancel');
+  update(box);
+  input('down');
+  input('up');
+  assert.deepEqual(win.messages.map(([, e]) => e.kind), ['down', 'cancel', 'down', 'up']);
+});
+
 for (const reason of ['blur', 'hide', 'unresponsive', 'render-process-gone', 'cancel', 'stale', 'no-pulse', 'off', 'cross', 'panel', 'space', 'clear', 'exit']) {
   test('命中撤销且不合成 · ' + reason, t => {
     const { hit, clock, o, win, update, input } = setup(t);

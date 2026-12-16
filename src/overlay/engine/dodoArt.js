@@ -207,6 +207,21 @@ export function drawInk(g, p) {
 
 // 图集右下角独立保留 256 方格。只更新这一格实际用到的缩小层，不重建全屏图集。
 export const INK_TILE = { x: 1792, y: 768, size: 256, baseline: 218 };
+// 复用刚画出的 64 像素缩小层，原作帧和手绘动作都按可见轮廓取界，无需读回 WebGL。
+function inkBounds(g) {
+  const n = g.canvas.width, a = g.getImageData(0, 0, n, n).data;
+  let left = n, top = n, right = 0, bottom = 0;
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    if (a[(y * n + x) * 4 + 3] < 24) continue;
+    left = Math.min(left, x); right = Math.max(right, x + 1);
+    top = Math.min(top, y); bottom = Math.max(bottom, y + 1);
+  }
+  if (!right) return null;
+  const k = INK_TILE.size / n;
+  return { left: (left - n / 2) * k, right: (right - n / 2) * k,
+    top: top * k - INK_TILE.baseline, bottom: bottom * k - INK_TILE.baseline };
+}
+
 export function inkTilePainter() {
   const { x, y, size, baseline } = INK_TILE;
   const levels = [0, 1, 2, 3].map((i) => {
@@ -214,11 +229,11 @@ export function inkTilePainter() {
     c.width = c.height = size >> i;
     return c.getContext('2d', { willReadFrequently: true });
   });
-  let last;
+  let last, bounds;
   return (gl, pose) => {
     // 待机只在眨眼或脚下雪面变化时重绘，细小坡差按四分之一设计像素合并。
     const key = pose.original ?? (pose.clock == null ? [pose.blink, ...pose.feet.map((f) => Math.round(f.y * 4))].join() : null);
-    if (key != null && key === last) return;
+    if (key != null && key === last) return bounds;
     last = key;
     for (const [i, g] of levels.entries()) {
       const n = size >> i;
@@ -232,5 +247,7 @@ export function inkTilePainter() {
       } else g.drawImage(levels[i - 1].canvas, 0, 0, n, n);
       gl.texSubImage2D(gl.TEXTURE_2D, i, x >> i, y >> i, gl.RGBA, gl.UNSIGNED_BYTE, g.canvas);
     }
+    bounds = inkBounds(levels[2]);
+    return bounds;
   };
 }

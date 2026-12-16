@@ -348,7 +348,8 @@ export class Renderer {
     gl.bindTexture(gl.TEXTURE_2D, this.tex);
     if (play && dodo?.visible && dodo.character !== 'bird') {
       this.paintInk ??= inkTilePainter();
-      this.paintInk(gl, dodo.inkPose());
+      const bounds = this.paintInk(gl, dodo.inkPose());
+      if (dodo.events) dodo.events.ink = bounds;
     }
     gl.uniform1i(this.sprite.u.u_tex, 0);
     gl.bindVertexArray(this.spriteVao);

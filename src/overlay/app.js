@@ -212,7 +212,7 @@ function triggerPlows(reason) {
 }
 
 function interactive() {
-  return !S.leaving && S.active && !S.suspended && S.settings.enabled && S.clearing <= 0 && S.settings.cursorInteraction !== false;
+  return S.active && !S.suspended && S.settings.enabled && S.clearing <= 0 && S.settings.cursorInteraction !== false;
 }
 
 function resetInput() {
@@ -220,8 +220,8 @@ function resetInput() {
   dodo.events?.cancel();
   play.hover = null;
   stroke.reset();
+  if (S.sentHit) api.hit?.({ epoch: S.epoch, token: S.token });
   S.cursor = S.token = null;
-  if (S.sentHit) api.hit?.({ epoch: S.epoch });
   S.sentHit = null;
 }
 
@@ -229,7 +229,7 @@ function hitTarget() {
   if (!interactive()) return null;
   if (play.drag) return { token: S.token, id: play.drag.ball.id };
   if (dodo.events?.grab) return { token: S.token, id: DODO_HIT };
-  return dodo.events?.target(S.cursor) ?? play.target(S.cursor);
+  return dodo.events?.target(S.cursor) ?? (S.leaving ? null : play.target(S.cursor));
 }
 
 function publishHit() {
@@ -237,7 +237,7 @@ function publishHit() {
   if (!hit && !S.sentHit) return;
   const prev = S.sentHit;
   if (hit && prev && hit.id === prev.id && hit.token === prev.token && hit.x === prev.x && hit.y === prev.y &&
-    hit.half === prev.half && S.time - S.hitTime < 0.085) return;
+    hit.half === prev.half && hit.width === prev.width && hit.height === prev.height && S.time - S.hitTime < 0.085) return;
   S.sentHit = hit;
   S.hitTime = S.time;
   api.hit?.({ epoch: S.epoch, ...hit });
@@ -245,12 +245,14 @@ function publishHit() {
 
 function onDrag(e) {
   if (e.kind === 'down' && interactive() &&
-      (e.id === DODO_HIT ? dodo.events?.begin(e) : play.begin(e.id, e))) {
+      (e.id === DODO_HIT ? dodo.events?.begin(e, true) : !S.leaving && play.begin(e.id, e))) {
     stroke.reset();
     S.token = e.token;
     publishHit();
     start();
   } else if (e.kind === 'down') {
+    // 动作已结束或设置刚切换，立即归还这次按下的捕获。
+    api.hit?.({ epoch: S.epoch, token: e.token });
     resetInput();
   } else if (e.token === S.token) {
     if (e.kind === 'up' && interactive()) {
@@ -373,6 +375,8 @@ function step(dt, elapsed = dt) {
     if (dodo.events?.grab) {
       dodo.events.move(c);
       S.cursor = null;
+    } else if (S.leaving) {
+      S.cursor = c;
     } else {
       if (play.drag) play.move(c);
       S.cursor = stroke.sample(c, elapsed, play, P);
@@ -451,7 +455,7 @@ function step(dt, elapsed = dt) {
   // particles
   const idle = idleFactor();
   const depositMul = (0.6 + 3.4 * (set.accumulation ?? 0.5)) * (1 + 1.2 * idle) * (S.bury > 0 ? 3.2 : 1) * (S.intro > 0 ? 2.5 : 1);
-  P.step(dt, { W: S.W, H: S.H, t, wind, ledges, cursor: S.cursor, cursorOn: set.cursorInteraction !== false, depositMul });
+  P.step(dt, { W: S.W, H: S.H, t, wind, ledges, cursor: S.cursor, cursorOn: !S.leaving && set.cursorInteraction !== false, depositMul });
 
   // settle
   for (const r of ledges.list) r.relax(dt, spill);
@@ -505,7 +509,6 @@ function step(dt, elapsed = dt) {
     }
   }
   play.blockers(dodo, plows);
-  publishHit();
   if (plows.some(p => p.done)) {
     plows = plows.map(p => p.done ? p.retry(play) : p).filter(Boolean);
   }
@@ -544,7 +547,7 @@ function frame(ts) {
   S.acc += dt;
   // 只有伙伴在空桌面待机时，低频检查鼠标，避免整屏持续高速重绘。
   if (dodo.visible && (!dodo.events?.current || dodo.events.current.name === 'idle') &&
-      !dodo.events?.grab && !dodo.busy && !dodo.walk &&
+      !dodo.events?.grab && !dodo.busy && !dodo.walk && !dodo.jump &&
       !P.n && !plows.length && !play.stacks.length && !S.frost && !S.clearing &&
       ledges.ground.peak <= 0.02 && !ledges.list.length && targetIntensity() <= 0 && S.acc < 1 / 15) return;
   if (q.cap && S.acc < 1 / q.cap - 0.002) return;
@@ -559,6 +562,7 @@ function frame(ts) {
 
   step(dt, elapsed);
   renderer.render({ windows: ledges.windows, roofs: ledges.list, ground: ledges.ground, plows, play, dodo, P, frost: S.frost, time: S.time, clip: ledges.clip });
+  publishHit();
   if (S.snapshot) { debugSnapshot(S.snapshot); S.snapshot = null; }
 
   // stats / fps
@@ -681,6 +685,7 @@ async function boot() {
     advance(seconds, dt = 1 / 60) {
       for (let t = 0; t < seconds; t += dt) step(dt);
       renderer.render({ windows: ledges.windows, roofs: ledges.list, ground: ledges.ground, plows, play, dodo, P, frost: S.frost, time: S.time, clip: ledges.clip });
+      publishHit();
       return { n: P.n, roofs: ledges.list.map((r) => +(r.peak || 0).toFixed(1)), ground: +(ledges.ground.peak || 0).toFixed(1), plows: plows.length };
     },
   };

@@ -50,7 +50,7 @@ export async function originalClips() {
   return Object.fromEntries(await Promise.all(Object.entries(bases).map(([name, base]) => decode(name, base))));
 }
 
-function safeFootX(g, x) {
+export function safeFootX(g, x) {
   const margin = 34;
   if (g.dock) {
     const { start, end } = g.dock;
@@ -59,6 +59,15 @@ function safeFootX(g, x) {
     else if (end - start >= 2 * margin) x = clamp(x, start + margin, end - margin);
   }
   return clamp(x, margin, g.w - margin);
+}
+
+// 低位横拖经过台阶时，脚底在最后一段距离内连续抬高，不能一帧跳过整座 Dock。
+function dragFloor(g, x) {
+  const floor = crustY(g, x);
+  if (!g.rim || g.spanAt(x).onDock) return floor;
+  const edge = x < g.dock.start ? g.dock.start : g.dock.end;
+  const t = Math.min(1, Math.abs(x - edge) / 26);
+  return floor + (g.rim.base(edge) - floor) * (1 - t) ** 2;
 }
 
 export class DodoEvents {
@@ -95,20 +104,21 @@ export class DodoEvents {
 
   target(cursor) {
     const d = this.d;
-    if (!cursor || d.character !== 'dodo' || !d.visible || d.busy || this.locked ||
-        (this.current && this.current.name !== 'idle')) return null;
-    // 只在脸内接管鼠标。走、跳时跟随头部，边缘与四周仍可直接穿透。
-    const p = d.inkPose();
-    const x = Math.round(d.x + d.dir * p.x * INK_SCALE);
-    const y = Math.round(d.y + (p.y - 96) * INK_SCALE);
-    const half = 11;
-    if (Math.abs(cursor.x - x) > half || Math.abs(cursor.y - y) > half) return null;
-    return { id: DODO_HIT, x, y, half };
+    if (!cursor || d.character !== 'dodo' || !d.visible || this.grab || this.ink === null) return null;
+    const b = this.ink ?? { left: -84, right: 84, top: -170, bottom: 3 };
+    const pad = 6;
+    const x = Math.floor(d.x + (d.dir > 0 ? b.left : -b.right) * INK_SCALE) - pad;
+    const y = Math.floor(d.y + b.top * INK_SCALE) - pad;
+    const right = Math.ceil(d.x + (d.dir > 0 ? b.right : -b.left) * INK_SCALE) + pad;
+    const bottom = Math.ceil(d.y + b.bottom * INK_SCALE) + pad;
+    if (cursor.x < x || cursor.x >= right || cursor.y < y || cursor.y >= bottom) return null;
+    return { id: DODO_HIT, x, y, width: right - x, height: bottom - y };
   }
 
-  begin(point) {
-    if (!this.target(point)) return false;
+  begin(point, verified = false) {
     const d = this.d;
+    // 主进程已在按下时验证命中窗，消息到达时可能已经换到下一帧。
+    if (this.grab || !d.visible || d.character !== 'dodo' || (!verified && !this.target(point))) return false;
     this.grab = { x: point.x, y: point.y, lx: d.lx, foot: d.y, moved: false };
     return true;
   }
@@ -120,15 +130,17 @@ export class DodoEvents {
     if (!grab.moved) {
       if (Math.hypot(dx, dy) < 3) return;
       grab.moved = true;
+      d.cancelThrow();
       d.reactions.reset();
+      d.jump = null;
+      d.crossAfter = d.time + 8;
       d.walk = null;
       d.walking = false;
       this.air = { y: grab.foot, vy: 0 };
       this.play('drag');
     }
-    d.goal = d.lx = clamp(grab.lx + dx, 34, g.w - 34);
-    const floor = Math.min(crustY(g, d.lx), g.baseY(d.lx - 32), g.baseY(d.lx + 32));
-    this.air.y = clamp(grab.foot + dy, 68, floor - 12);
+    d.goal = d.lx = clamp(grab.lx + dx, 26, g.w - 26);
+    this.air.y = clamp(grab.foot + dy, Math.min(68, grab.foot), dragFloor(g, d.lx));
   }
 
   release(point) {
@@ -145,11 +157,8 @@ export class DodoEvents {
   }
 
   cancel() {
-    if (!this.grab) return;
-    if (this.grab.moved) {
-      this.d.lx = this.d.goal = this.grab.lx;
-      this.reset();
-    } else this.grab = null;
+    // 捕获丢失时从最后一次跟手位置下落，不能跳回已经中断的动作。
+    this.release();
   }
 
   // 返回 true 表示这一帧由原作独占，散步和玩雪不会在半空中开始。
@@ -183,7 +192,7 @@ export class DodoEvents {
       } else if (a.name !== 'idle') return true;
     }
     if (this.finished) { d.visible = false; return true; }
-    if (d.walk || d.busy || d.reactions.current || Math.abs(d.goal - d.lx) > 0.01) {
+    if (d.walk || d.jump || d.busy || d.reactions.current || Math.abs(d.goal - d.lx) > 0.01) {
       this.current = null;
       this.idleAt = null;
     } else if (!this.current) {

@@ -3,7 +3,7 @@ const {
   app, BrowserWindow, Tray, Menu, screen, ipcMain, powerMonitor, nativeImage, dialog,
 } = require('electron');
 const path = require('path');
-const { BallHit } = require('./ball-hit');
+const { BallHit, DODO_HIT } = require('./ball-hit');
 const { measureDock } = require('./dock');
 const { Store } = require('./store');
 const DEFAULTS = require('../shared/defaults');
@@ -37,7 +37,7 @@ let farewell = null;
 const suspended = new Set();
 const hit = new BallHit({
   BrowserWindow, screen,
-  enabled: () => !quitting && !suspended.size && isActive() && settings.get('cursorInteraction') === true,
+  enabled: o => (!quitting || farewell?.has(o)) && !suspended.size && isActive() && settings.get('cursorInteraction') === true,
   panelBounds: () => panel && !panel.isDestroyed() && panel.isVisible() ? panel.getBounds() : null,
 });
 
@@ -143,6 +143,8 @@ function createOverlay(display) {
   win.webContents.once('did-finish-load', () => {
     win.setBounds(b);
     if (settings.get('enabled')) win.showInactive();
+    // 在角色登场时预热穿透的小窗，首次按下无需等待另一个页面加载。
+    if (hit.allowed(o) && settings.get('dodo') && settings.get('dodoCharacter') === 'dodo') hit.create();
     if (DEV && process.argv.includes('--devtools')) win.webContents.openDevTools({ mode: 'detach' });
   });
   if (DEV) {
@@ -432,7 +434,8 @@ function idleTick() {
 // ------------------------------------------------------------------ IPC
 function registerIpc() {
   ipcMain.on('overlay:hit', (e, data) => {
-    if (e.senderFrame === e.sender.mainFrame) hit.update(overlayFor(e.sender), data);
+    if (e.senderFrame !== e.sender.mainFrame || (quitting && data?.id && data.id !== DODO_HIT)) return;
+    hit.update(overlayFor(e.sender), data);
   });
   ipcMain.on('ball:input', (e, kind, token) => {
     if (e.senderFrame === e.sender.mainFrame) hit.input(e.sender, kind, token);
@@ -601,16 +604,16 @@ app.on('second-instance', showPanel);
 app.on('window-all-closed', (e) => { if (!quitting) e.preventDefault(); });
 app.on('before-quit', (event) => {
   quitting = true;
-  hit.dispose();
   if (settings) settings.flush();
   if (state) state.flush();
   // 只有正常退出才告别。所有可见屏幕同时播放，第二次退出或渲染失联不得卡住进程。
   if (farewell || !settings || !state || !isActive() || suspended.size ||
-      !settings.get('dodo') || settings.get('dodoCharacter') !== 'dodo') return;
+      !settings.get('dodo') || settings.get('dodoCharacter') !== 'dodo') return hit.dispose();
   farewell = new Set([...overlays.values()].filter(o => !o.win.isDestroyed() && o.win.isVisible() &&
     !o.win.webContents.isDestroyed() && !o.win.webContents.isCrashed()));
-  if (!farewell.size) return;
+  if (!farewell.size) return hit.dispose();
   event.preventDefault();
+  hit.drop();
   hidePanel();
   for (const o of farewell) send(o.win, 'overlay:command', { type: 'farewell' });
   setTimeout(() => app.quit(), 1500).unref();

@@ -1,6 +1,7 @@
 import { CELL } from './roofs.js';
 import { crustY, snowSpan } from './snowSurface.js';
 import { DodoReactions } from './dodoReactions.js';
+import { dockRoute, jumpPose, jumpStep, takeOff } from './dodoJump.js';
 import { INK_SCALE, PLAY_AT, motionBag, planWalk, idlePose, walkPose, playPose, groundPose, ballContact } from './dodoMotion.js';
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(v, hi));
@@ -34,6 +35,8 @@ export class Dodo {
     this.cancelThrow();
     this.shot = null;
     this.visible = false;
+    this.jump = null;
+    this.crossAfter = 0;
     this.walk = null;
     this.walking = false;
     this.goal = this.lx;
@@ -51,6 +54,7 @@ export class Dodo {
   get x() { return this.ground.x + this.lx; }
   get y() {
     if (this.events?.current) return this.events.y;
+    if (this.jump?.y != null) return this.jump.y;
     if (this.reactions.current?.y != null) return this.reactions.current.y;
     const g = this.ground;
     // 两脚横跨 Dock 台阶时以重心所在的基底为准，不能站在两层的平均高度。
@@ -59,7 +63,7 @@ export class Dodo {
   }
 
   request() {
-    if (this.busy || this.events?.locked || this.reactions.current?.kind === 'dodge') return 'busy';
+    if (this.busy || this.jump || this.events?.locked || this.reactions.current?.kind === 'dodge') return 'busy';
     const g = this.ground;
     if (g.w < 160) return 'empty';
     if (!this.lx) this.lx = Math.max(42, g.w * 0.18);
@@ -107,8 +111,13 @@ export class Dodo {
     this.goal = clamp(this.goal, 26, g.w - 26);
     const orig = this.character === 'dodo' && this.events;
     this.visible = snowy || this.busy || !!orig;
-    if (orig && orig.step(dt)) return;
     if (this.shot) this.stepShot(dt, particles);
+    if (orig && orig.step(dt)) return;
+    if (this.jump) {
+      this.visible = true;
+      jumpStep(this, dt, particles);
+      return;
+    }
     if (this.character === 'dodo' && play && this.reactions.step(dt, play, particles)) {
       this.visible = true;
       return;
@@ -121,12 +130,19 @@ export class Dodo {
       this.next = this.time + 8;
       this.request();
     }
+    let route;
     if (!this.busy && !this.walk && this.time >= this.walkAt) {
       this.walkAt = this.time + 7 + Math.random() * 10;
       this.dir = this.lx > g.w * 0.74 ? -1 : this.lx < g.w * 0.18 ? 1 : (Math.random() < 0.5 ? -1 : 1);
       this.goal = clamp(this.lx + this.dir * (24 + Math.random() * 45), 42, g.w - 42);
-      // 日常散步在同一段雪面上折返，避免从边缘直接穿进图标。
-      if (g.dock) {
+      route = dockRoute(this, play);
+      if (route) {
+        this.goal = route.from;
+        if (Math.abs(this.goal - this.lx) <= 0.01) {
+          takeOff(this, route, play);
+          return;
+        }
+      } else if (g.dock) {
         const { start, end } = g.dock;
         if (this.lx < start) this.goal = Math.min(this.goal, Math.max(26, start - 26));
         else if (this.lx >= end) this.goal = Math.max(this.goal, Math.min(g.w - 26, end + 26));
@@ -138,6 +154,7 @@ export class Dodo {
     if (this.walking && (this.walk || this.character !== 'bird')) {
       if (orig?.current) orig.reset();
       const walk = this.walk ??= planWalk(this.pickWalk(), this.lx, this.goal);
+      if (route) walk.route = route;
       this.dir = Math.sign(walk.to - walk.from);
       walk.elapsed = Math.min(walk.duration, walk.elapsed + dt);
       const next = walk.from + (walk.to - walk.from) * (walk.elapsed / walk.duration);
@@ -154,6 +171,7 @@ export class Dodo {
       if (walk.elapsed >= walk.duration) {
         this.walk = null;
         this.walking = false;
+        if (walk.route) takeOff(this, walk.route, play);
       }
       return;
     } else if (this.walking) {
@@ -217,6 +235,7 @@ export class Dodo {
   inkPose(t = this.throwTime) {
     const original = this.events?.frame;
     if (original) return { original, x: 0, y: 0, air: 0, shadowY: this.y };
+    if (this.jump) return jumpPose(this);
     if (this.reactions.current) return this.reactions.pose();
     const p = this.walk ? walkPose(this.walk)
       : t != null && !this.birdThrow ? playPose(this.playKind, t)

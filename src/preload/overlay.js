@@ -79,7 +79,7 @@ contextBridge.exposeInMainWorld('frost', {
       cb(data);
     });
   },
-  hit: ({ epoch, id, x, y, half, token }) => ipcRenderer.send('overlay:hit', { epoch, id, x, y, half, token }),
+  hit: ({ epoch, id, x, y, half, width, height, token }) => ipcRenderer.send('overlay:hit', { epoch, id, x, y, half, width, height, token }),
   dodo: result => ipcRenderer.send('overlay:dodo', result),
   stats: (s) => ipcRenderer.send('overlay:stats', s),
   hideMe: () => ipcRenderer.send('overlay:hide-me'),

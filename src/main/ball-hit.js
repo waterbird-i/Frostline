@@ -4,7 +4,25 @@ const path = require('node:path');
 const inside = (p, rect) => p.x >= rect.x && p.y >= rect.y && p.x < rect.x + rect.width && p.y < rect.y + rect.height;
 const overlaps = (a, b) => a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
 
-// 主进程是唯一能改变命中的一端。全屏窗口始终穿透；整个应用只复用这一块球心内接方形。
+const DODO_HIT = Number.MAX_SAFE_INTEGER;
+
+// 保留指针所在的可见部分。角色贴边时，不能因鞋底热区伸进 Dock 而丢掉整个命中窗。
+function visibleRect(rect, bounds, area, top, obstacles, p) {
+  let x = Math.max(rect.x, bounds.x, area.x), y = Math.max(rect.y, bounds.y, area.y, top);
+  let right = Math.min(rect.x + rect.width, bounds.x + bounds.width, area.x + area.width);
+  let bottom = Math.min(rect.y + rect.height, bounds.y + bounds.height, area.y + area.height);
+  for (const o of obstacles) {
+    if (!o || !overlaps({ x, y, width: right - x, height: bottom - y }, o)) continue;
+    if (p.y < o.y) bottom = o.y;
+    else if (p.y >= o.y + o.height) y = o.y + o.height;
+    else if (p.x < o.x) right = o.x;
+    else if (p.x >= o.x + o.width) x = o.x + o.width;
+    else return null;
+  }
+  return { x, y, width: right - x, height: bottom - y };
+}
+
+// 全屏窗口始终穿透；雪球和角色共用一个无焦点的局部命中窗。
 class BallHit {
   constructor({ BrowserWindow, screen, enabled, panelBounds, now = Date.now, instantPanel = require('../native/instant-panel') }) {
     this.BrowserWindow = BrowserWindow;
@@ -58,37 +76,44 @@ class BallHit {
   }
 
   allowed(o) {
-    return this.enabled() && !o.win.isDestroyed() && o.win.isVisible() && !o.win.webContents.isDestroyed();
+    return this.enabled(o) && !o.win.isDestroyed() && o.win.isVisible() && !o.win.webContents.isDestroyed();
   }
 
-  point(o) {
+  point(o, draggingDodo = false) {
     const p = this.screen.getCursorScreenPoint();
     const bounds = o.win.getContentBounds();
-    if (!inside(p, bounds) || !inside(p, o.display.bounds) || (o.dock && inside(p, o.dock))) return null;
+    if (!inside(p, bounds) || !inside(p, o.display.bounds)) return null;
     const panel = this.panelBounds();
-    if (panel && inside(p, panel)) return null;
+    if (!draggingDodo && ((panel && inside(p, panel)) || (o.dock && inside(p, o.dock)))) return null;
     return { x: p.x - bounds.x, y: p.y - bounds.y };
   }
 
   update(o, data) {
     if (!o || data?.epoch !== o.epoch) return;
     const lease = this.lease;
-    if (!this.allowed(o) || !data.id) return this.drop(o);
+    if (!this.allowed(o)) return this.drop(o);
     if (lease?.down) {
       if (lease.owner !== o) return;
+      if (!data.id && (lease.id !== DODO_HIT || data.token === lease.token)) return this.drop(o);
       if (lease.id === data.id && data.token === lease.token) lease.seen = this.now();
       return;
     }
+    if (!data.id) return this.drop(o);
     if (data.token != null) return;
-    const { id, x, y, half } = data;
-    if (![id, x, y, half].every(Number.isSafeInteger) || id <= 0 || half < 3 || half > 19) return this.drop(o);
+    const { id, x, y, half, width, height } = data;
+    const dodo = id === DODO_HIT;
+    if (![id, x, y].every(Number.isSafeInteger) || id <= 0) return this.drop(o);
+    if (dodo ? ![width, height].every(v => Number.isSafeInteger(v) && v > 0 && v <= 104)
+      : !Number.isSafeInteger(half) || half < 3 || half > 19) return this.drop(o);
     const bounds = o.win.getContentBounds();
-    const rect = { x: bounds.x + x - half, y: bounds.y + y - half, width: half * 2, height: half * 2 };
-    const end = { x: rect.x + rect.width - 1, y: rect.y + rect.height - 1 };
     const panel = this.panelBounds();
     const p = this.screen.getCursorScreenPoint();
-    // 只有主进程量到 Dock 实体后，才允许球心小窗进入它两侧的空白带。
     const area = o.dock ? o.display.bounds : o.display.workArea;
+    const rect = dodo ? visibleRect({ x: bounds.x + x, y: bounds.y + y, width, height },
+      bounds, area, o.display.workArea.y, [o.dock, panel], p)
+      : { x: bounds.x + x - half, y: bounds.y + y - half, width: half * 2, height: half * 2 };
+    if (!rect) return this.drop(o);
+    const end = { x: rect.x + rect.width - 1, y: rect.y + rect.height - 1 };
     if (!inside(p, rect) || !inside(rect, bounds) || !inside(end, bounds) ||
       !inside(rect, area) || !inside(end, area) || rect.y < o.display.workArea.y ||
       (o.dock && overlaps(rect, o.dock)) || (panel && overlaps(rect, panel))) {
@@ -104,7 +129,7 @@ class BallHit {
     }
     const active = this.lease;
     active.seen = this.now();
-    if (active.rect?.x === rect.x && active.rect.y === rect.y && active.rect.width === rect.width) return;
+    if (active.rect?.x === rect.x && active.rect.y === rect.y && active.rect.width === rect.width && active.rect.height === rect.height) return;
     active.rect = rect;
     const win = this.win;
     win.setBounds(rect);
@@ -112,7 +137,7 @@ class BallHit {
     if (this.lease !== active) return;
     // 旧 Space 的隐藏窗口也可能再次被选中。确认实际显示在当前空间后才能开启命中。
     if (!this.onCurrentSpace()) return this.retire();
-    // 部分系统会改写窗口尺寸或位置。绝不让实际拦截范围越出球体。
+    // 部分系统会改写窗口尺寸或位置。绝不让实际拦截范围越出热区。
     const actual = win.getBounds();
     if (!Object.keys(rect).every(k => actual[k] === rect[k]) || win.isFocused()) return this.drop();
     win.setIgnoreMouseEvents(false);
@@ -125,7 +150,7 @@ class BallHit {
     if (this.now() - l.pulse > 420) return this.dispose();
     if (!this.onCurrentSpace()) return this.retire();
     if (!this.live(l)) return this.drop();
-    const p = this.point(l.owner);
+    const p = this.point(l.owner, l.down && l.id === DODO_HIT);
     if (!p || kind === 'cancel') return this.drop();
     if (kind === 'down' && !l.down) {
       if (!inside(this.screen.getCursorScreenPoint(), l.rect)) return this.drop();
@@ -170,7 +195,8 @@ class BallHit {
     // 不复用已经失去心跳的局部进程，否则下一帧悬停又会激活同一个失联窗口。
     if (this.now() - l.pulse > 420) return this.dispose();
     if (!this.onCurrentSpace()) return this.retire();
-    if (!this.live(l) || !this.point(l.owner) || (!l.down && !inside(this.screen.getCursorScreenPoint(), l.rect))) this.drop();
+    if (!this.live(l) || !this.point(l.owner, l.down && l.id === DODO_HIT) ||
+        (!l.down && !inside(this.screen.getCursorScreenPoint(), l.rect))) this.drop();
   }
 
   drop(owner) {
@@ -197,4 +223,4 @@ class BallHit {
   }
 }
 
-module.exports = { BallHit };
+module.exports = { BallHit, DODO_HIT };
