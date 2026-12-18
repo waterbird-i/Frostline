@@ -2,6 +2,8 @@
 
 [简体中文](README.md) · **English** · [日本語](README.ja.md)
 
+This repository contains the Electron version of Xueqi. The [Rust version of Xueqi](https://github.com/waterbird-i/xueqi) lives in a separate repository.
+
 Roll snowballs on your macOS desktop, build a snowman, and watch dodo strike a pose beside it.
 
 ![A red plow clears the top of a music player window. At the bottom of the screen, dodo smiles and lifts one foot beside a snowman in a red scarf.](docs/dodo-snowman.webp)

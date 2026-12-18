@@ -2,6 +2,8 @@
 
 **简体中文** · [English](README.en.md) · [日本語](README.ja.md)
 
+这里是雪栖的 Electron 版。另有独立的 [Rust 版雪栖](https://github.com/waterbird-i/xueqi)。
+
 在 macOS 桌面上用鼠标滚雪球，堆个雪人，等 dodo 来合影。
 
 ![红色铲雪车在音乐窗口上推雪，屏幕底部的 dodo 翘起一只脚，笑着站在红围巾雪人旁边](docs/dodo-snowman.webp)

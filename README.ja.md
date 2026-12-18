@@ -2,6 +2,8 @@
 
 [简体中文](README.md) · [English](README.en.md) · **日本語**
 
+このリポジトリは雪栖の Electron 版です。[Rust 版の雪栖](https://github.com/waterbird-i/xueqi) は別のリポジトリで開発しています。
+
 macOS のデスクトップで雪玉を転がして雪だるまを作ると、dodo が隣に来てポーズを決めてくれます。
 
 ![音楽プレーヤーのウィンドウの上では赤い除雪車が雪をかき、画面の下では赤いマフラーを巻いた雪だるまの隣で dodo が片足を上げて笑っている](docs/dodo-snowman.webp)
