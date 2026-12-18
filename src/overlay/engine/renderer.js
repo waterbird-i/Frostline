@@ -1,6 +1,6 @@
 // WebGL2 renderer. Windows are drawn as depth-only occluders, so snow on a window that sits behind
 // another window is hidden exactly where it should be – with one draw call and no CPU clipping.
-import { compile, OCC_VS, OCC_FS, PILE_VS, PILE_FS, SPRITE_VS, SPRITE_FS, FROST_VS, FROST_FS, DOCK_FS } from './gl.js';
+import { compile, OCC_VS, OCC_FS, PILE_VS, PILE_FS, SPRITE_VS, SPRITE_FS, FROST_VS, FROST_FS, FROST_CACHE_VS, FROST_CACHE_FS, DOCK_FS } from './gl.js';
 import { buildAtlas } from './atlas.js';
 import { T } from './particles.js';
 import { winterSprites } from './winterSprites.js';
@@ -12,6 +12,44 @@ const SPRITE_FLOATS = 14;
 const PILE_FLOATS = 7;
 const FEATHER = 2.6;   // DIP above the crust reserved for AA + halo
 const SHADOW = 6;      // DIP below the ledge for the contact shadow
+// 霜花离屏缓存：霜量变化超过该值或距上次重画超过该秒数时刷新，其余帧只合成缓存纹理。
+const FROST_REFRESH_AMOUNT = 0.004;
+const FROST_REFRESH_INTERVAL = 0.25;
+
+// FROST_FS 的 fbm 非负。角半径最多增加 0.5 × 0.14，边宽最多增加
+// 0.5 × 0.025 + 0.004。外扩一像素给浮点取整，保留原着色器和整幅视口。
+// 返回需要绘制的互不重叠矩形；角部超出半屏时返回 null（整幅绘制）。
+export function frostRects(clip, amount) {
+  const m = clip ? Math.min(clip.w, clip.h) : 0;
+  const edge = Math.ceil(m * (amount * 0.035 + 0.0165)) + 1;
+  const corner = Math.ceil(m * (amount * 0.36 + 0.07)) + 1;
+  if (corner * 2 >= m) return null;
+  // 四条边和四个角互不重叠，避免重复混合半透明霜花。裁剪在片元着色前完成。
+  const { x, y, w, h } = clip;
+  const side = corner - edge;
+  return [
+    [x, y, w, edge],
+    [x, y + h - edge, w, edge],
+    [x, y + edge, edge, h - 2 * edge],
+    [x + w - edge, y + edge, edge, h - 2 * edge],
+    [x + edge, y + edge, side, side],
+    [x + w - corner, y + edge, side, side],
+    [x + edge, y + h - corner, side, side],
+    [x + w - corner, y + h - corner, side, side],
+  ];
+}
+
+export function drawFrost(gl, clip, amount) {
+  const rects = frostRects(clip, amount);
+  if (!rects) {
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    return;
+  }
+  for (const [x, y, w, h] of rects) {
+    gl.scissor(x, y, w, h);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  }
+}
 
 export class SpriteBatch {
   constructor(cap) {
@@ -49,6 +87,9 @@ export class Renderer {
     this.pile = compile(gl, PILE_VS, PILE_FS, 'pile');
     this.sprite = compile(gl, SPRITE_VS, SPRITE_FS, 'sprite');
     this.frost = compile(gl, FROST_VS, FROST_FS, 'frost');
+    this.frostCacheProg = compile(gl, FROST_CACHE_VS, FROST_CACHE_FS, 'frost-cache');
+    this.frostCache = null;
+    this.frostCacheFailed = false;
     this.dock = compile(gl, FROST_VS, DOCK_FS, 'dock');
 
     // atlas
@@ -136,6 +177,42 @@ export class Renderer {
     gl.disable(gl.CULL_FACE);
     gl.clearColor(0, 0, 0, 0);
     gl.clearDepth(1);
+  }
+
+  ensureFrostCache(w, h) {
+    if (this.frostCache && this.frostCache.w === w && this.frostCache.h === h) return this.frostCache;
+    this.releaseFrostCache();
+    const gl = this.gl;
+    gl.activeTexture(gl.TEXTURE0);
+    const tex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    const fbo = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+    const ok = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.bindTexture(gl.TEXTURE_2D, this.tex);
+    if (!ok) {
+      gl.deleteFramebuffer(fbo);
+      gl.deleteTexture(tex);
+      this.frostCacheFailed = true;
+      return null;
+    }
+    this.frostCache = { fbo, tex, w, h, key: '', amount: 0, time: -Infinity };
+    return this.frostCache;
+  }
+
+  releaseFrostCache() {
+    const c = this.frostCache;
+    if (!c) return;
+    this.gl.deleteFramebuffer(c.fbo);
+    this.gl.deleteTexture(c.tex);
+    this.frostCache = null;
   }
 
   resize(W, H, dpr) {
@@ -576,16 +653,56 @@ export class Renderer {
     // 5) frost creeping in from the corners (of the clip rect: on Windows it grows from above the taskbar)
     if (frost > 0.004 && (!cp || (cp.w > 0 && cp.h > 0))) {
       gl.disable(gl.DEPTH_TEST);
-      gl.useProgram(this.frost.p);
-      if (cp) {
-        gl.viewport(cp.x, cp.y, cp.w, cp.h);
-        gl.uniform2f(this.frost.u.u_res, cp.w / this.dpr, cp.h / this.dpr);
-      } else gl.uniform2f(this.frost.u.u_res, W, H);
-      gl.uniform1f(this.frost.u.u_amount, frost);
-      gl.uniform1f(this.frost.u.u_time, time);
-      gl.bindVertexArray(this.frostVao);
-      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-      if (cp) gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+      const cw = this.canvas.width, ch = this.canvas.height;
+      const key = `${cw}x${ch}@${this.dpr}:${cp ? `${cp.x},${cp.y},${cp.w},${cp.h}` : 'full'}`;
+      const cache = this.frostCacheFailed ? null : this.ensureFrostCache(cw, ch);
+      const drawDirect = () => {
+        gl.useProgram(this.frost.p);
+        if (cp) {
+          gl.viewport(cp.x, cp.y, cp.w, cp.h);
+          gl.uniform2f(this.frost.u.u_res, cp.w / this.dpr, cp.h / this.dpr);
+        } else gl.uniform2f(this.frost.u.u_res, W, H);
+        gl.uniform1f(this.frost.u.u_amount, frost);
+        gl.uniform1f(this.frost.u.u_time, time);
+        gl.bindVertexArray(this.frostVao);
+        drawFrost(gl, cp, frost);
+      };
+      if (cache) {
+        if (cache.key !== key || Math.abs(frost - cache.amount) > FROST_REFRESH_AMOUNT ||
+            time - cache.time >= FROST_REFRESH_INTERVAL || time < cache.time) {
+          gl.bindFramebuffer(gl.FRAMEBUFFER, cache.fbo);
+          gl.clearColor(0, 0, 0, 0);
+          const rects = frostRects(cp, frost);
+          gl.disable(gl.SCISSOR_TEST);
+          if (rects) {
+            // 只清掉要重画的裁剪带，避免每帧整幅清空离屏纹理。
+            gl.enable(gl.SCISSOR_TEST);
+            for (const [x, y, w, h] of rects) {
+              gl.scissor(x, y, w, h);
+              gl.clear(gl.COLOR_BUFFER_BIT);
+            }
+          } else {
+            gl.clear(gl.COLOR_BUFFER_BIT);
+            if (cp) { gl.enable(gl.SCISSOR_TEST); gl.scissor(cp.x, cp.y, cp.w, cp.h); }
+          }
+          drawDirect();
+          gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+          cache.key = key; cache.amount = frost; cache.time = time;
+        }
+        // 缓存与画布像素一一对应，用同一套 scissor 矩形把缓存纹理按原混合方式合成回来。
+        gl.viewport(0, 0, cw, ch);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, cache.tex);
+        gl.useProgram(this.frostCacheProg.p);
+        gl.uniform1i(this.frostCacheProg.u.u_tex, 0);
+        gl.uniform2f(this.frostCacheProg.u.u_size, cw, ch);
+        gl.bindVertexArray(this.frostVao);
+        drawFrost(gl, cp, frost);
+        gl.bindTexture(gl.TEXTURE_2D, this.tex);
+      } else {
+        drawDirect();
+        if (cp) gl.viewport(0, 0, cw, ch);
+      }
     }
     gl.bindVertexArray(null);
     // 最后清除 Dock 实体，连同近景雪花、霜花、阴影和跨边精灵一起避让图标。

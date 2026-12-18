@@ -319,6 +319,10 @@ function createPanel() {
   });
   panel.setAlwaysOnTop(true, 'pop-up-menu');
   if (isMac) panel.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
+  // show: false 的面板初次加载时，页面自身可能仍报告 visible。
+  const syncVisibility = () => send(panel, 'panel:visibility', panel.isVisible());
+  panel.on('show', syncVisibility);
+  panel.on('hide', syncVisibility);
   panel.loadFile(path.join(ROOT, 'panel', 'index.html'), { query: { platform: process.platform } });
   panel.on('blur', () => {
     if (dialogOpen || DEV) return;
@@ -358,7 +362,6 @@ function showPanel() {
   panel.show();
   panel.focus();
   pushStateToPanel();
-  send(panel, 'panel:shown');
 }
 
 function hidePanel() {
@@ -495,7 +498,10 @@ function registerIpc() {
     if (o && !isActive()) o.win.hide();
   });
 
-  ipcMain.handle('panel:get', () => ({ settings: settings.all(), runtime: runtimeState(), platform: process.platform, version: app.getVersion(), update: updater.status() }));
+  ipcMain.handle('panel:get', () => ({
+    settings: settings.all(), runtime: runtimeState(), platform: process.platform, version: app.getVersion(),
+    visible: panel.isVisible(), update: updater.status(),
+  }));
   ipcMain.handle('panel:stats', () => {
     let area = 0, maxDepth = 0, fps = 0, n = 0, flakes = 0, plows = 0;
     for (const o of overlays.values()) {

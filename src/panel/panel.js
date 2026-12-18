@@ -2,6 +2,7 @@ import { STYLES, drawFolderIcon, renderIconSet } from './folderArt.js';
 import { words, formatInterval, formatCountdown, formatResumeTime, restoreMessage, weatherStatus } from './labels.mjs';
 
 import { compendium } from './compendium.js';
+import { panelPlayback } from './playback.mjs';
 
 const api = window.frost;
 const $ = (s, el = document) => el.querySelector(s);
@@ -28,11 +29,8 @@ function skyAnimation(canvas, count, opts = {}) {
   const spawn = (top) => ({ x: Math.random() * w, y: top ? -5 : Math.random() * h, r: 0.6 + Math.random() * (opts.big || 1.6), v: 8 + Math.random() * 22, p: Math.random() * 6.28, a: 0.35 + Math.random() * 0.6 });
   resize();
   for (let i = 0; i < count; i++) flakes.push(spawn(false));
-  let last = performance.now();
-  const loop = (t) => {
-    const dt = Math.min(0.05, (t - last) / 1000);
-    last = t;
-    if (canvas.clientWidth !== w) resize();
+  const draw = (t, dt) => {
+    if (canvas.clientWidth !== w || canvas.clientHeight !== h || (window.devicePixelRatio || 1) !== dpr) resize();
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.clearRect(0, 0, w, h);
     const speed = 1 + burst * 6;
@@ -48,14 +46,20 @@ function skyAnimation(canvas, count, opts = {}) {
       g.fillStyle = '#fff';
       g.fill();
     }
-    requestAnimationFrame(loop);
   };
-  requestAnimationFrame(loop);
-  return { burst: () => { burst = 1.2; } };
+  return { draw, burst: () => { burst = 1.2; } };
 }
 const book = compendium();
 const sky = skyAnimation($('#sky'), 46);
 const heroSky = skyAnimation($('.hero .tile-sky'), 26, { big: 1.3 });
+const playback = panelPlayback({
+  sky, heroSky, book, poll: pollStats,
+  onVisible(visible) {
+    const shell = $('#shell');
+    if (visible) { void shell.offsetWidth; moveInk(); }
+    shell.classList.toggle('enter', visible);
+  },
+});
 
 // ------------------------------------------------------------------ tabs
 const tabs = $$('#tabs button');
@@ -74,10 +78,9 @@ tabs.forEach((b, idx) => b.addEventListener('click', () => {
     v.classList.toggle('left', i < idx);
   });
   if (cur !== idx) moveInk();
-  book.show(b.dataset.tab === 'book');
+  playback.select(b.dataset.tab);
   if (b.dataset.tab === 'folders') refreshFolders();
 }));
-requestAnimationFrame(moveInk);
 $('#open-book').addEventListener('click', () => {
   $('[data-tab=book]').click();
   $('.characters .on').focus();
@@ -132,7 +135,7 @@ function render() {
     const k = seg.dataset.seg;
     $$('button', seg).forEach((b) => setSelected(b, String(settings[k]) === b.dataset.v));
   });
-  $('#q-hint').textContent = { high: '跟随屏幕刷新率', balanced: '每秒 60 帧', battery: '每秒 30 帧，雪花较少' }[settings.quality] || '';
+  $('#q-hint').textContent = { high: '日常最高 60 帧，互动跟随屏幕刷新率', balanced: '每秒 60 帧', battery: '每秒 30 帧，雪花较少' }[settings.quality] || '';
   // snooze
   const snoozing = runtime.snoozedUntil > Date.now();
   const sheet = $('#snooze-sheet');
@@ -395,30 +398,22 @@ window.addEventListener('keydown', (e) => { if (e.key === 'Escape') api.hide(); 
 // ------------------------------------------------------------------ wiring
 api.on('panel:notice', toast);
 api.on('panel:update', renderUpdate);
-api.on('panel:state', (s) => { settings = s.settings; runtime = s.runtime; render(); });
-api.on('panel:shown', () => {
-  const sh = $('#shell');
-  sh.classList.remove('enter');
-  void sh.offsetWidth;
-  sh.classList.add('enter');
-  moveInk();
-  pollStats();
-});
+let stateReceived = false;
+api.on('panel:state', (s) => { stateReceived = true; settings = s.settings; runtime = s.runtime; render(); });
+api.on('panel:visibility', playback.show);
 
 async function pollStats() {
   try { stats = await api.stats(); renderStats(); } catch { /* ignore */ }
 }
-setInterval(() => { if (document.visibilityState === 'visible') pollStats(); }, 1000);
 
 (async () => {
   const s = await api.get();
-  settings = s.settings;
-  runtime = s.runtime;
+  if (!stateReceived) { settings = s.settings; runtime = s.runtime; }
   $('#ver').textContent = `v${s.version} · waterbird-i`;
   update = s.update || update;
   renderUpdate(update);
   buildStyles();
   render();
   refreshFolders();
-  pollStats();
+  playback.init(s.visible);
 })();

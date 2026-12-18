@@ -94,7 +94,7 @@ export function compendium() {
   function play(explicit = false) {
     cancelAnimationFrame(frame);
     original.removeAttribute('src');
-    if (!open || document.hidden || !selected) return;
+    if (!open || !selected) return;
     const { file, id } = selected;
     original.hidden = !file;
     preview.hidden = !!file;
@@ -179,7 +179,13 @@ export function compendium() {
   }
 
   $('replay').addEventListener('click', () => play(true));
-  document.addEventListener('visibilitychange', () => play());
   reduced.addEventListener('change', () => play());
-  return { render, show(visible) { open = visible; if (selected) play(); } };
+  return {
+    render,
+    show(visible) {
+      if (open === visible) return;
+      open = visible;
+      play();
+    },
+  };
 }

@@ -8,6 +8,7 @@ import { Stroke } from './engine/stroke.js';
 import { SnowPlay } from './engine/snowplay.js';
 import { Dodo } from './engine/dodo.js';
 import { DodoEvents, originalClips } from './engine/dodoEvents.js';
+import { FramePacer, WindowPoller, windowsChanged } from './framePacer.js';
 
 const api = window.frost;
 const canvas = document.getElementById('c');
@@ -43,6 +44,9 @@ const dark = new Dodo(ledges.ground, { dark: true });
 const companions = [dodo, dark];
 let dragged = null;
 const P = new Particles(14000);
+const pacer = new FramePacer();
+const winPoller = new WindowPoller();
+let repaint = true;
 let plows = [];
 let renderer = null;
 
@@ -59,6 +63,7 @@ function quality() {
 }
 
 function layout() {
+  repaint = true;
   resetInput();
   const q = quality();
   S.W = window.innerWidth;
@@ -70,6 +75,7 @@ function layout() {
     S.offY = window.screenY - S.display.bounds.y;
   }
   if (renderer) renderer.resize(S.W, S.H, S.dpr);
+  winPoller.reset();
 }
 
 // ------------------------------------------------------------------ the Windows taskbar
@@ -246,6 +252,7 @@ function publishHit() {
 }
 
 function onDrag(e) {
+  repaint = true;
   const picked = companions.find(d => d.events && d.events.id === e.id);
   if (e.kind === 'down' && interactive() &&
       (picked ? picked.events.begin(e, true) : !S.leaving && play.begin(e.id, e))) {
@@ -274,6 +281,7 @@ function onDrag(e) {
 }
 
 function onCommand(c) {
+  repaint = true;
   if (c.type === 'clear' || c.type === 'snooze') {
     resetInput();
     play.clear();
@@ -362,9 +370,13 @@ function step(dt, elapsed = dt) {
   }
   if (S.plowAt && S.time >= S.plowAt) { S.plowAt = 0; triggerPlows('storm'); }
 
-  // windows (front-to-back) in this display's local DIP space
-  const raw = api.windows();
-  if (S.offX || S.offY) for (const w of raw) { w.x -= S.offX; w.y -= S.offY; }
+  // windows (front-to-back) in this display's local DIP space；枚举按时间节流，高刷屏上复用缓存列表
+  winPoller.sample(elapsed, () => {
+    const list = api.windows();
+    if (S.offX || S.offY) for (const w of list) { w.x -= S.offX; w.y -= S.offY; }
+    return list;
+  });
+  const raw = winPoller.list;
 
   // on macOS a little snow may creep up into the menu bar, so even maximized windows get a ledge
   const menuBar = S.display ? S.display.workArea.y - S.display.bounds.y : 0;
@@ -381,7 +393,7 @@ function step(dt, elapsed = dt) {
     onSpill: spill,
     ground: A ? A.ground : null,
     clip: A ? A.clip : null,
-  });
+  }, winPoller.motionDt);
 
   play.width = S.W;
   play.height = S.H;
@@ -558,23 +570,35 @@ function anythingVisible() {
 }
 
 // ------------------------------------------------------------------ loop
+function needsHighRefresh(cursor, windows) {
+  return repaint || S.sentHit || play.drag || stroke.run || stroke.sweeping ||
+    cursor?.x !== S.cursor?.x || cursor?.y !== S.cursor?.y || windowsChanged(windows, ledges.windows) ||
+    S.leaving || S.intro > 0 || S.bury > 0 || S.clearing > 0 || plows.length || play.stacks.some(s => s.fall) ||
+    companions.some(d => d.events?.grab || d.events?.air || d.busy || d.walking || d.jump || d.reactions.current ||
+      (d.events?.current && d.events.current.name !== 'idle'));
+}
+
 function frame(ts) {
   if (!S.running) return;
   if (S.suspended) { S.running = false; return; }
-  requestAnimationFrame(frame);
+  const nextFrame = requestAnimationFrame(frame);
   const q = quality();
-  if (!S.lastTs) { S.lastTs = ts; return; }
+  if (!S.lastTs) {
+    S.lastTs = ts;
+    pacer.reset(ts, q.cap || 60);
+    return;
+  }
   let dt = (ts - S.lastTs) / 1000;
   S.lastTs = ts;
   S.acc += dt;
   // 只有伙伴在空桌面待机时，低频检查鼠标，避免整屏持续高速重绘。
-  if (S.acc < 1 / 15 && dodo.visible && !dragged && !play.drag &&
+  if (!repaint && S.acc < 1 / 15 && dodo.visible && !dragged && !play.drag &&
       !P.n && !plows.length && !play.stacks.length && !S.frost && !S.clearing &&
       ledges.ground.peak <= 0.02 && targetIntensity() <= 0 &&
       companions.every(d => (!d.events?.current || d.events.current.name === 'idle') &&
         !d.busy && !d.walk && !d.jump && !d.reactions.current) &&
       ledges.list.every(r => r.peak <= 0.02 && Math.abs(r.vx) + Math.abs(r.vy) < 1)) return;
-  if (q.cap && S.acc < 1 / q.cap - 0.002) return;
+  if (q.cap && !pacer.due(ts)) return;
   const elapsed = S.acc;
   dt = Math.min(elapsed, 1 / 15);
   S.acc = 0;
@@ -584,14 +608,19 @@ function frame(ts) {
     layout();
   }
 
+  // 静止停靠不持续提频，窗沿变化或任一伙伴互动时立即绘制。
+  const cursor = S.cursor, windows = ledges.windows;
   step(dt, elapsed);
-  renderer.render({ windows: ledges.windows, roofs: ledges.list, ground: ledges.ground, plows, play, companions, P, frost: S.frost, time: S.time, clip: ledges.clip });
+  if (q.cap || pacer.due(ts, needsHighRefresh(cursor, windows))) {
+    renderer.render({ windows: ledges.windows, roofs: ledges.list, ground: ledges.ground, plows, play, companions, P, frost: S.frost, time: S.time, clip: ledges.clip });
+    repaint = false;
+    S.fpsFrames++;
+  }
   publishHit();
   if (S.snapshot) { debugSnapshot(S.snapshot); S.snapshot = null; }
 
   // stats / fps
-  S.fpsFrames++;
-  S.fpsT += dt;
+  S.fpsT += elapsed;
   if (S.fpsT >= 1) {
     S.fps = S.fpsFrames / S.fpsT;
     S.fpsFrames = 0; S.fpsT = 0;
@@ -605,6 +634,7 @@ function frame(ts) {
   if (!anythingVisible() && targetIntensity() <= 0) {
     renderer.render({ windows: [], roofs: [], ground: ledges.ground, plows: [], P, frost: 0, time: S.time, clip: ledges.clip });
     S.running = false;
+    cancelAnimationFrame(nextFrame);
     if (!S.active) api.hideMe();
   }
 }
@@ -685,7 +715,11 @@ async function boot() {
     dodo.character = s.dodoCharacter;
     if (!s.dodo) dodo.stop();
     if (!interactive()) resetInput();
-    if (s.quality !== q0) layout();
+    if (s.quality !== q0) {
+      pacer.reset(S.lastTs, quality().cap || 60);
+      layout();
+    }
+    repaint = true;
     start();
   });
   api.on('overlay:idle', (sec) => {
