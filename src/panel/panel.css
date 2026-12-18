@@ -68,6 +68,8 @@ body.win .shell {
   color: #fff;
 }
 .logo svg { width: 24px; height: 24px; animation: spin 24s linear infinite; filter: drop-shadow(0 0 6px rgba(170, 225, 255, 0.8)); }
+.shell:not(.enter) .logo svg, .shell:not(.enter) .drop.over .drop-art,
+.view:not(.on) .drop.over .drop-art { animation-play-state: paused; }
 @keyframes spin { to { transform: rotate(360deg); } }
 h1 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -0.01em; }
 #status { margin: 2px 0 0; color: var(--muted); font-size: 12px; transition: opacity 0.3s; }

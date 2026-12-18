@@ -176,6 +176,19 @@ void main() {
   gl_Position = vec4(a_corner * 2.0 * vec2(1.0, -1.0), 0.0, 1.0);
 }`;
 
+// 霜花缓存：按像素 1:1 取回离屏纹理，保持原混合方式。
+export const FROST_CACHE_VS = `#version 300 es
+layout(location = 0) in vec2 a_corner;
+void main() {
+  gl_Position = vec4(a_corner * 2.0 * vec2(1.0, -1.0), 0.0, 1.0);
+}`;
+export const FROST_CACHE_FS = `#version 300 es
+precision highp float;
+uniform sampler2D u_tex;
+uniform vec2 u_size;
+out vec4 o;
+void main() { o = texture(u_tex, gl_FragCoord.xy / u_size); }`;
+
 // 与承雪面共用上圆角；只清除实体内部，保留沿弧滚下的雪。
 export const DOCK_FS = `#version 300 es
 precision highp float;

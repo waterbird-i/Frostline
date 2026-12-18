@@ -281,8 +281,9 @@ export class Ledges {
   /**
    * windows: [{id,x,y,w,h,z}] front-to-back.
    * env: { W, H, topLimit, radius, maxWindowSnow, maxGroundSnow, onSpill, ground?: {x,y,w}, clip?: {x0,y0,x1,y1} }
+   * motionDt: 窗口列表上次刷新到本次刷新之间的时间；复用缓存列表的帧传 0，不更新速度估计。
    */
-  sync(windows, dt, env) {
+  sync(windows, dt, env, motionDt = dt) {
     this.time += dt;
     this.windows = windows;
     this.clip = env.clip || null;
@@ -298,15 +299,15 @@ export class Ledges {
         this.roofs.set(win.id, r);
       }
       // motion: window velocity, and a lagging "snow" velocity that gives the snow inertia
-      if (r.placed && dt > 0) {
+      if (r.placed && motionDt > 0) {
         const dx = win.x - r.x, dy = win.y - r.y;
         const teleport = Math.abs(dx) > 220 || Math.abs(dy) > 220;
-        const vx = teleport ? 0 : dx / dt;
-        const vy = teleport ? 0 : dy / dt;
-        const a = 1 - Math.exp(-dt / 0.035);
+        const vx = teleport ? 0 : dx / motionDt;
+        const vy = teleport ? 0 : dy / motionDt;
+        const a = 1 - Math.exp(-motionDt / 0.035);
         r.vx += (vx - r.vx) * a;
         r.vy += (vy - r.vy) * a;
-        const b = 1 - Math.exp(-dt * 9);
+        const b = 1 - Math.exp(-motionDt * 9);
         if (teleport) { r.svx = 0; r.svy = 0; }
         r.svx += (r.vx - r.svx) * b;
         r.svy += (r.vy - r.svy) * b;

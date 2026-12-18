@@ -5,7 +5,7 @@ window.frost = (() => {
   const h = {};
   return {
     platform: new URLSearchParams(location.search).get('platform') || 'darwin',
-    get: async () => ({ settings, runtime, platform: 'darwin', version: '0.2.0' }),
+    get: async () => ({ settings, runtime, platform: 'darwin', version: '0.3.0', visible: true }),
     stats: async () => ({ area: 52000, maxDepth: 186, flakes: 2431, plows: 0, fps: 120 }),
     set: (k, v) => { settings[k] = v; },
     action: (a, arg) => { console.log('action', a, arg); if (a === 'snooze') { runtime.snoozedUntil = Date.now() + 3600000; h['panel:state']({ settings, runtime }); } if (a === 'wake') { runtime.snoozedUntil = 0; h['panel:state']({ settings, runtime }); } },
