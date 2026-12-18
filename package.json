@@ -1,7 +1,7 @@
 {
   "name": "xueqi",
   "productName": "雪栖",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "让雪花在窗口上堆积，等红色铲雪车来清雪。",
   "main": "src/main/main.js",
   "author": {
@@ -47,8 +47,10 @@
       "icon": "build/icon.png",
       "category": "public.app-category.entertainment",
       "target": [
-        "dmg"
+        "dmg",
+        "zip"
       ],
+      "artifactName": "雪栖-macOS-${arch}-v${version}.${ext}",
       "identity": null,
       "extendInfo": {
         "CFBundleDevelopmentRegion": "zh_CN",
