@@ -32,7 +32,7 @@ function desk({ fps = 60, depth = 14, x = 500, random, dock = null } = {}) {
   const tick = lx => {
     if (lx != null) stroke.sample({ x: g.x + lx, y: g.baseY(lx) - Math.min(5, depth / 2) }, dt, play, particles);
     g.relax(dt, () => {});
-    g.plow?.update(dt, particles, ledges, play);
+    for (const car of [...g.plows]) car.update(dt, particles, ledges, play);
     play.step(dt, particles);
     d.step(dt, particles, true, false, play);
     return d.reactions.current;
@@ -274,11 +274,13 @@ test('出发边、卸雪边和 Dock 两端，限速与变速时都等整车让�
   for (const dir of [-1, 1]) for (const x of [34, 218, 292, 708, 782, 966]) {
     const dock = { start: 255, end: 745, drop: -68 };
     const { g, d, tick } = desk({ x, fps: 30, dock, depth: 9 });
-    const car = new Plow(g, { dir, scale: 1.9, speed: 246, delay: 0, fullPass: true, leadIn: 115 });
+    const cars = g.spans.map(span => new Plow(g, { dir, span, scale: 1.9, speed: 246, delay: 0, fullPass: true }));
+    const car = cars.find(p => p.span === g.spanAt(x));
     let jumps = 0, air = false, cleared = false;
     for (let i = 0; i < 600; i++) {
       car.vmax = i > 106 && i < 164 ? 135 : 266;
       const a = tick(), box = car.bodyBounds();
+      if (a) assert.equal(a.car, car);
       if (!air && a?.y != null) jumps++;
       air = a?.y != null;
       if (car.active && box.left < d.x + 26 && box.right > d.x - 26) {
@@ -289,6 +291,28 @@ test('出发边、卸雪边和 Dock 两端，限速与变速时都等整车让�
     }
     assert(cleared && jumps === 1 && !air && !d.reactions.current);
     checkLimbs(d, d.inkPose());
+  }
+});
+
+test('贴近台阶时，邻段铲车不会打断 Dodo，脚下车道消失后能落地', () => {
+  const dock = { start: 255, end: 745, drop: -68 };
+  for (const x of [249, 262, 736, 751]) {
+    const { g, d, tick } = desk({ x, dock });
+    const local = g.spanAt(x);
+    for (const span of g.spans) {
+      if (span !== local) new Plow(g, { span, dir: x < span[0] ? -1 : 1, scale: 2, speed: 310, delay: 0 });
+    }
+    for (let i = 0; i < 360; i++) assert.equal(tick(), null);
+    const car = new Plow(g, { span: local, dir: x - local[0] > 100 ? 1 : -1, scale: 1.5, speed: 230, delay: 0 });
+    for (let i = 0; i < 240 && !d.reactions.current?.u; i++) tick();
+    assert.equal(d.reactions.current?.car, car);
+    assert(d.reactions.current.u > 0);
+    close(d.reactions.current.peak, g.baseY(x) - 43 * car.s - 10);
+    g.setGeometry(g.w, 0);
+    assert(car.done && !car.active);
+    for (let i = 0; i < 180; i++) tick();
+    assert.equal(d.reactions.current, null);
+    close(d.y, (g.surfaceY(x - 8) + g.surfaceY(x + 8)) / 2);
   }
 });
 

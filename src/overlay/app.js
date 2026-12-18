@@ -2,7 +2,7 @@
 import { Renderer } from './engine/renderer.js';
 import { Ledges } from './engine/roofs.js';
 import { Particles, T } from './engine/particles.js';
-import { Plow } from './engine/plow.js';
+import { Plow, groundPlows } from './engine/plow.js';
 
 import { Stroke } from './engine/stroke.js';
 import { SnowPlay } from './engine/snowplay.js';
@@ -190,12 +190,11 @@ function pickDir(r) {
 }
 
 function triggerPlows(manual) {
-  const busy = new Set(plows.map(p => p.roof));
   if (manual) for (const p of plows) {
-    if (play.hasMan(p.roof)) p.checkAgain = true;
+    if (play.hasMan(p.roof, p.span)) p.checkAgain = true;
   }
   const cands = ledges.list
-    .filter(r => !busy.has(r) && ((manual && play.hasMan(r)) ||
+    .filter(r => !r.plows.length && ((manual && play.hasMan(r)) ||
       (r.maxH >= 2.5 && r.w > 150 && (manual || r.mass > 60) && visibleFraction(r) > 0.25)))
     .sort((a, b) => Number(play.hasMan(b)) - Number(play.hasMan(a)) || a.z - b.z)
     .slice(0, 8);
@@ -207,18 +206,7 @@ function triggerPlows(manual) {
     plows.push(new Plow(r, { dir: pickDir(r), scale, delay, speed: 120 + 45 * scale, fullPass }));
     delay += rand(0.35, 0.7);
   }
-  const g = ledges.ground;
-  if (!busy.has(g) && (manual || g.mass > 400)) {
-    const scale = Math.min(3.4, Math.max(1.3, (g.peak || 0) / 17));
-    const dir = Math.random() < 0.5 ? 1 : -1;
-    const man = play.hasMan(g);
-    // 靠近出发边时从屏外驶入，避免整辆车直接出现在伙伴脚下。
-    const distance = dir > 0 ? dodo.lx : g.w - dodo.lx;
-    const near = dodo.visible && dodo.character === 'dodo' && distance < 65 * scale + 80;
-    const leadIn = near ? Math.max(0, 145 - distance) : 0;
-    plows.push(new Plow(g, { dir, scale, delay: man ? 0.15 : delay + 0.2, speed: 170 + 45 * scale,
-      fullPass: man || near, leadIn }));
-  }
+  plows.push(...groundPlows(ledges.ground, play, dodo, manual, delay));
 }
 
 function interactive() {
@@ -515,10 +503,10 @@ function step(dt, elapsed = dt) {
   play.blockers(dodo, plows);
   publishHit();
   if (plows.some(p => p.done)) {
-    const retry = plows.filter(p => p.done && p.checkAgain && !p.abort && play.hasMan(p.roof));
+    const retry = plows.filter(p => p.done && p.checkAgain && !p.abort && play.hasMan(p.roof, p.span));
     plows = plows.filter(p => !p.done);
     for (const p of retry) {
-      plows.push(new Plow(p.roof, { dir: -p.dir, scale: p.s, delay: 0.15, speed: p.vmax, fullPass: true }));
+      plows.push(new Plow(p.roof, { dir: -p.dir, scale: p.s, delay: 0.15, speed: p.vmax, fullPass: true, span: p.span }));
     }
   }
   // once the ground is plowed after a blizzard, let the max depth relax back

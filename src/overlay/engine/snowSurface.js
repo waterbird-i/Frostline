@@ -2,9 +2,7 @@ import { CELL } from './roofs.js';
 
 // 两翼与 Dock 顶各自连通。只比较 baseY 会误把左右两翼当成同一段。
 export function snowSpan(g, x) {
-  if (!g.dock) return [0, g.w];
-  const { start, end } = g.dock;
-  return x < start ? [0, start] : x < end ? [start, end] : [end, g.w];
+  return g.spanAt(x);
 }
 
 // 原雪层渲染的表面起伏。只影响绘制，取雪量和沉降仍由原高度场计算。

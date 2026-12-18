@@ -169,7 +169,7 @@ export class Renderer {
   buildPiles(roofs) {
     this.pileRanges.length = 0;
     let total = 0;
-    for (const r of roofs) if (r.peak > 0.05 || r.plow) total += r.n * 2;
+    for (const r of roofs) if (r.peak > 0.05) total += r.n * 2;
     if (total * PILE_FLOATS > this.pileData.length) this.pileData = new Float32Array(total * PILE_FLOATS * 1.5 | 0);
     const d = this.pileData;
     let o = 0, v = 0;

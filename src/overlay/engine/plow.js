@@ -6,12 +6,38 @@ import { CELL } from './roofs.js';
 const REAR = 3;                 // design-space x of the rear bumper
 const LEN = PLOW.BLADE_FRONT - REAR;
 const CX = 32, CY = PLOW.GROUND;   // pivot (ground contact, middle of the truck)
+const MIN_SCALE = 1.3;
+const MIN_TRAVEL = 16; // 整车展开后仍要留出一段行程，避免刚出现就卸雪。
 
 const easeOutBack = (t) => { const c1 = 1.9, c3 = c1 + 1; return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2); };
 const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
 
+// 手动和定时派车沿用整屏的出车门槛与延迟，每个可通行的区段单独占位。
+export function groundPlows(g, play, dodo, manual, delay) {
+  const cars = [];
+  if (!manual && g.mass <= 400) return cars;
+  const size = Math.min(3.4, Math.max(MIN_SCALE, (g.peak || 0) / 17));
+  for (const span of g.spans) {
+    const [left, right] = span;
+    if (g.plows.some(p => !p.span || p.span === span)) continue;
+    const scale = Math.min(size, (right - left - MIN_TRAVEL) / PLOW.W);
+    if (scale < MIN_SCALE) continue;
+    let dir = Math.random() < 0.5 ? 1 : -1;
+    const man = play.hasMan(g, span);
+    const buddy = dodo.visible && dodo.character === 'dodo' && g.spanAt(dodo.lx) === span;
+    const distance = dir > 0 ? dodo.lx - left : right - dodo.lx;
+    const near = buddy && distance < 65 * scale + 80;
+    // 台阶处不能从邻段驶入，伙伴贴着起点时从另一端来。连续底边保留屏外助跑。
+    if (g.dock && near && distance < 40) dir = -dir;
+    const leadIn = !g.dock && near ? Math.max(0, 145 - distance) : 0;
+    cars.push(new Plow(g, { dir, scale, delay: man ? 0.15 : delay + 0.2, speed: 170 + 45 * scale,
+      fullPass: man || near, leadIn, span }));
+  }
+  return cars;
+}
+
 export class Plow {
-  constructor(roof, { dir, scale, delay, speed, fullPass = false, leadIn = 0 }) {
+  constructor(roof, { dir, scale, delay, speed, fullPass = false, leadIn = 0, span }) {
     this.roof = roof;
     this.dir = dir;
     this.s = scale;
@@ -32,13 +58,52 @@ export class Plow {
     this.seed = Math.random() * 100;
     this.load = 0;
     this.tilt = 0;
-    const margin = Math.max(3, roof.radius * 0.6);
-    if (dir > 0) { this.frontLx = margin + LEN * scale; this.endLx = roof.w - 0.5; }
-    else { this.frontLx = roof.w - margin - LEN * scale; this.endLx = 0.5; }
-    // 有雪人时从边缘驶入，出生点后面也不会留下铲刃没经过的盲区。
-    if (fullPass) this.frontLx = (dir > 0 ? 0 : roof.w) - dir * leadIn;
-    this.rearLx = this.frontLx - dir * LEN * scale;
-    roof.plow = this;
+    this.span = roof.dock ? span ?? roof.spanAt(dir > 0 ? 0 : roof.w) : null;
+    this.startLx = dir > 0 ? this.left : this.right;
+    this.endLx = this.stopAt(this.left, this.right);
+    this.base = this.span ? roof.cornerDrop((this.left + this.right) / 2) : 0;
+    this.enterDriving = !!this.span && fullPass;
+    const offset = this.span ? PLOW.BLADE_FRONT * scale : Math.max(3, roof.radius * 0.6) + LEN * scale;
+    const approach = this.span ? 0 : leadIn;
+    this.frontLx = this.startLx + dir * (fullPass ? -approach : offset);
+    this.rearLx = this.span ? this.startLx : this.frontLx - dir * LEN * scale;
+    roof.plows.push(this);
+  }
+
+  get left() { return this.span ? this.span[0] : 0; }
+  get right() { return this.span ? this.span[1] : this.roof.w; }
+  get first() { return Math.ceil(this.left / CELL); }
+  get last() { return this.roof.lastColumn(this.right); }
+
+  stopAt(left, right) {
+    const padding = this.span ? (PLOW.W - PLOW.BLADE_FRONT) * this.s : 0.5;
+    return (this.dir > 0 ? right : left) - this.dir * padding;
+  }
+
+  finish() {
+    this.done = true;
+    this.active = false;
+    const cars = this.roof.plows;
+    const i = cars.indexOf(this);
+    if (i >= 0) cars.splice(i, 1);
+  }
+
+  recheckSpan(next) {
+    const g = this.roof;
+    // Dock 轻微伸缩时只更新前方终点。台阶移到车身下、换层或整段消失则结束本趟。
+    const [left, right] = next ?? g.spans[0];
+    const end = this.stopAt(left, right);
+    const start = this.dir > 0 ? left : right;
+    const fits = right - left >= PLOW.W * this.s + MIN_TRAVEL &&
+      (!this.span || (this.rearLx - start) * this.dir >= -1e-6) && (end - this.frontLx) * this.dir >= -1e-6;
+    if (!!g.dock !== !!this.span || g.cornerDrop((left + right) / 2) !== this.base ||
+        !fits || (this.state === 'dump' && end !== this.endLx)) {
+      this.abort = true;
+      this.finish();
+      return;
+    }
+    if (this.span) this.span = next;
+    this.endLx = end;
   }
 
   get bladeH() { return (PLOW.GROUND - PLOW.BLADE_TOP) * this.s; }
@@ -49,9 +114,9 @@ export class Plow {
   world(dx, dy, out) {
     const r = this.roof;
     const s = this.s * this.pop;
-    const anchorLx = this.frontLx - this.dir * (PLOW.BLADE_FRONT - CX) * this.s;
+    const anchorLx = this.frontLx - this.dir * (PLOW.BLADE_FRONT - CX) * (this.enterDriving ? s : this.s);
     const ax = r.x + anchorLx;
-    const ay = r.y + r.cornerDrop(anchorLx) - this.hop;
+    const ay = r.y + (this.span ? this.base : r.cornerDrop(anchorLx)) - this.hop;
     out.x = ax + (dx - CX) * s * this.dir;
     out.y = ay + (dy - CY) * s;
     return out;
@@ -100,7 +165,8 @@ export class Plow {
   }
 
   update(dt, P, ledges, play) {
-    const before = play && !this.abort && this.state === 'drive' && play.hasMan(this.roof) ? this.bladeBounds() : null;
+    if (this.done) return;
+    const before = play && !this.abort && this.state === 'drive' && play.hasMan(this.roof, this.span) ? this.bladeBounds() : null;
     this.integrate(dt, P, ledges);
     // 到达终点这一帧已经切换至 dump，必须按移动前的状态判断。
     if (before) {
@@ -108,20 +174,20 @@ export class Plow {
       play.collide(this.roof, {
         left: Math.min(before.left, after.left), right: Math.max(before.right, after.right),
         top: Math.min(before.top, after.top), bottom: Math.max(before.bottom, after.bottom), dir: this.dir,
-      }, P);
+      }, P, this.span);
     }
   }
 
   integrate(dt, P, ledges) {
-    const r = this.roof;
     this.time += dt;
+    if (this.abort && (!this.active || this.enterDriving)) return this.finish();
     if (this.abort && this.state !== 'exit') { this.state = 'exit'; this.t = 0.35; }
     switch (this.state) {
       case 'wait':
         this.t += dt;
         if (this.t >= this.delay) {
-          this.state = 'enter'; this.t = 0; this.active = true;
-          this.pop = 0.01;
+          this.state = this.enterDriving ? 'drive' : 'enter'; this.t = 0; this.active = true;
+          this.pop = this.enterDriving ? 0 : 0.01;
           this.burst(P, false);
         }
         return;
@@ -129,6 +195,7 @@ export class Plow {
         this.t += dt;
         const k = clamp01(this.t / 0.55);
         this.pop = Math.max(0.01, easeOutBack(k));
+        if (this.span) this.pop = Math.min(1, this.pop);
         this.hop = Math.sin(k * Math.PI) * 6 * this.s;
         this.exhaust(dt, P, 2.2);
         if (k >= 1) { this.state = 'drive'; this.t = 0; this.pop = 1; this.hop = 0; }
@@ -143,6 +210,19 @@ export class Plow {
         let nf = this.frontLx + this.dir * this.speed * dt;
         const reached = this.dir > 0 ? nf >= this.endLx : nf <= this.endLx;
         if (reached) nf = this.endLx;
+        if (this.span) {
+          // 全程清扫从铲尖贴边开始，随车前进展开车身，整车始终留在段内。
+          if (this.enterDriving) {
+            const travel = (nf - this.startLx) * this.dir;
+            this.pop = Math.min(1, travel / (PLOW.BLADE_FRONT * this.s));
+            if (this.pop === 1) this.enterDriving = false;
+          }
+          // 贴近边缘时收敛俯仰角，旋转后的贴图也不越过台阶。
+          const start = this.dir > 0 ? this.left : this.right;
+          const clearance = Math.min((nf - start) * this.dir - PLOW.BLADE_FRONT * this.s, Math.abs(this.endLx - nf));
+          const limit = Math.max(0, clearance) / (PLOW.H / 2 * this.s);
+          this.tilt = Math.max(-limit, Math.min(limit, this.tilt));
+        }
         this.advance(nf, P, ledges, dt);
         this.wheelRot += (this.speed * dt) / (PLOW.WHEEL_R * this.s);
         this.exhaust(dt, P, 1);
@@ -166,11 +246,8 @@ export class Plow {
         const k = clamp01(this.t / 0.38);
         this.hop = Math.sin(Math.min(1, k * 1.4) * Math.PI) * 9 * this.s;
         this.pop = Math.max(0, 1 - k * k * k) * (1 + 0.15 * Math.sin(k * Math.PI));
-        if (k >= 1) {
-          this.done = true;
-          this.active = false;
-          if (r.plow === this) r.plow = null;
-        }
+        if (this.span) this.pop = Math.min(1, this.pop);
+        if (k >= 1) this.finish();
         return;
       }
       default:
@@ -190,49 +267,53 @@ export class Plow {
   advance(nf, P, ledges, dt, dumping = false) {
     const r = this.roof;
     const h = r.h;
-    const n = r.n;
     const dir = this.dir;
     const s = this.s;
+    const prevRear = this.rearLx;
     this.frontLx = nf;
-    this.rearLx = nf - dir * LEN * s;
+    this.rearLx = nf - dir * (this.span ? PLOW.BLADE_FRONT : LEN) * s * this.pop;
     const z = r.kind === 'ground' ? 0 : r.depth;
 
     // 1) scoop everything under the truck
-    let lo = Math.min(this.rearLx, nf), hi = Math.max(this.rearLx, nf);
-    let i0 = Math.max(0, Math.floor(lo / CELL)), i1 = Math.min(n - 1, Math.ceil(hi / CELL));
+    // 从上帧车尾扫到本帧铲尖，起步时也覆盖段内第一列。
+    const tail = this.span ? prevRear : this.rearLx;
+    const lo = Math.min(tail, nf), hi = Math.max(tail, nf);
+    const first = this.first, last = this.last;
+    const i0 = Math.max(first, Math.floor(lo / CELL)), i1 = Math.min(last, Math.ceil(hi / CELL));
     let m = 0;
     for (let i = i0; i <= i1; i++) { m += h[i] * CELL; h[i] = 0; }
 
     // 2) push it just ahead of the blade (or off the edge)
     const span = 4 * CELL;
     const aheadStart = nf + dir * CELL;
-    const offEdge = dir > 0 ? aheadStart + span > r.w : aheadStart - span < 0;
-    const edgeX = dir > 0 ? r.w : 0;
+    const offEdge = dir > 0 ? aheadStart + span > this.right : aheadStart - span < this.left;
+    const edgeX = dir > 0 ? this.right : this.left;
+    const edgeY = this.span ? r.y + this.base : r.baseY(edgeX);
     if (m > 0.01) {
       if (offEdge || dumping) {
         const wx = r.x + edgeX;
-        const wy = r.baseY(edgeX) - Math.min(this.bladeH, 4 + Math.sqrt(m) * 0.6);
+        const wy = edgeY - Math.min(this.bladeH, 4 + Math.sqrt(m) * 0.6);
         P.clump(wx + dir * 2, wy, dir * (this.speed * 0.9 + 70), -70 - Math.random() * 60, m, 0);
       } else {
         let wsum = 0;
         for (let k = 1; k <= 4; k++) wsum += 5 - k;
         for (let k = 1; k <= 4; k++) {
           const j = Math.round((nf + dir * k * CELL) / CELL);
-          if (j >= 0 && j < n) h[j] += (m / CELL) * ((5 - k) / wsum);
+          if (j >= first && j <= last) h[j] += (m / CELL) * ((5 - k) / wsum);
         }
       }
     }
     // in dump mode, also push the remaining heap near the edge over it
     if (dumping) {
       const reach = Math.max(10, this.bladeH * 2.2);
-      const a = dir > 0 ? r.w - reach : 0, b = dir > 0 ? r.w : reach;
-      const ja = Math.max(0, Math.floor(a / CELL)), jb = Math.min(n - 1, Math.ceil(b / CELL));
+      const a = dir > 0 ? this.right - reach : this.left, b = dir > 0 ? this.right : this.left + reach;
+      const ja = Math.max(first, Math.floor(a / CELL)), jb = Math.min(last, Math.ceil(b / CELL));
       let mm = 0;
       const frac = 1 - Math.exp(-dt * 7);
       for (let j = ja; j <= jb; j++) { const take = h[j] * frac; h[j] -= take; mm += take * CELL; }
       if (mm > 0.3) {
         const wx = r.x + edgeX;
-        P.clump(wx + dir * 2, r.baseY(edgeX) - 3, dir * (60 + Math.random() * 60), -40 - Math.random() * 50, mm, 0);
+        P.clump(wx + dir * 2, edgeY - 3, dir * (60 + Math.random() * 60), -40 - Math.random() * 50, mm, 0);
       }
     }
 
@@ -240,7 +321,7 @@ export class Plow {
     const cap = this.heapCap;
     const zone = this.heapReach;
     const za = dir > 0 ? nf : nf - zone, zb = dir > 0 ? nf + zone : nf;
-    const ja = Math.max(0, Math.floor(za / CELL)), jb = Math.min(n - 1, Math.ceil(zb / CELL));
+    const ja = Math.max(first, Math.floor(za / CELL)), jb = Math.min(last, Math.ceil(zb / CELL));
     let load = 0, excess = 0;
     const leak = 1 - Math.exp(-dt * 0.22); // snow escaping sideways off the blade (out of the 2D plane)
     let leaked = 0;
@@ -269,7 +350,7 @@ export class Plow {
 
   /** emit sprites. nb: normal batch, ab: additive batch */
   draw(nb, ab, reg) {
-    if (this.state === 'wait' || this.pop <= 0.001) return;
+    if (this.done || this.state === 'wait' || this.pop <= 0.001) return;
     const r = this.roof;
     const z = r.kind === 'ground' ? 0 : r.depth;
     const s = this.s * this.pop;

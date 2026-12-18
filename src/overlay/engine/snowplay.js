@@ -60,12 +60,12 @@ export class SnowPlay {
     return s.roof === this.ledges.ground || this.ledges.roofs.get(s.roof.id) === s.roof;
   }
 
-  hasMan(roof) {
-    return this.stacks.some(s => s.roof === roof && s.balls.length === 3);
+  hasMan(roof, span) {
+    return this.stacks.some(s => s.roof === roof && s.balls.length === 3 && (!span || roof.spanAt(s.lx) === span));
   }
 
   roll(roof, lx, dir, stack, y) {
-    if (this.drag || roof.plow?.active) return null;
+    if (this.drag || roof.plowAt(lx)) return null;
     if (!stack || stack.roof !== roof || stack.balls.length !== 1 || stack.fall || !this.stacks.includes(stack)) {
       stack = this.stacks.find(s => s.roof === roof && !s.fall && s.balls.length === 1 &&
         Math.abs(s.lx - lx) <= s.balls[0].r + 5 && this.visible(s, s.balls[0]) && this.connected(roof, s.lx, lx, y));
@@ -116,7 +116,7 @@ export class SnowPlay {
     const x = roof.x + s.lx;
     let foot = roof.surfaceY(s.lx);
     // 铲子推来的雪堆不能把雪人顶到铲刃上方。
-    if (roof.plow?.active && s.depth != null) foot = Math.max(foot, roof.baseY(s.lx) - s.depth);
+    if (roof.plowAt(s.lx) && s.depth != null) foot = Math.max(foot, roof.baseY(s.lx) - s.depth);
     s.depth = roof.baseY(s.lx) - foot;
     if (s.fall) foot = s.fall.y + balls[0].r * (s.fall.kick ? 0.93 : 1);
     s.foot = foot;
@@ -311,11 +311,12 @@ export class SnowPlay {
     }
   }
 
-  collide(roof, blade, particles) {
+  collide(roof, blade, particles, span) {
     if (!blade) return;
     for (let i = this.stacks.length - 1; i >= 0; i--) {
       const s = this.stacks[i];
       if (s.roof !== roof || s.balls.length !== 3 || !this.present(s)) continue;
+      if (span && roof.spanAt(s.lx) !== span) continue;
       this.place(s);
       if (!s.balls.some(b => circleMeetsSweep(b.x, b.y, b.r, blade))) continue;
       this.stacks.splice(i, 1);

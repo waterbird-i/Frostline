@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { measureDock } from '../src/main/dock.js';
 import { Ledges } from '../src/overlay/engine/roofs.js';
 import { Dodo } from '../src/overlay/engine/dodo.js';
-import { Plow } from '../src/overlay/engine/plow.js';
+import { Plow, groundPlows } from '../src/overlay/engine/plow.js';
 import { PLOW } from '../src/overlay/engine/atlas.js';
 import { Particles, T } from '../src/overlay/engine/particles.js';
 import { Stroke } from '../src/overlay/engine/stroke.js';
@@ -145,23 +145,159 @@ for (const [region, from] of [['左侧', 45], ['中央', 460], ['右侧', 955]])
   });
 }
 
-test('铲车双向越过两处台阶，车轮与三处雪人的承载随同一基底变化', () => {
+test('三辆车同时、双向清雪，车尾和铲刃始终留在各自的台阶上', () => {
   for (const dir of [-1, 1]) {
     const { l, g, p, play } = setup();
-    for (const lx of [110, 620, 1050]) {
+    g.x = 12;
+    for (const lx of [31, 275, 342, 620, 882, 933, 1150]) {
       const s = { roof: g, lx, balls: [13, 10, 8].map(r => ({ r, mass: Math.PI*r*r })) };
       play.stacks.push(s); play.place(s);
       assert.equal(s.foot, g.baseY(lx));
     }
-    const car = new Plow(g, { dir, scale: 1.3, speed: 410, delay: 0, fullPass: true });
-    const bases = new Set();
-    for (let i = 0; i < 550 && !car.done; i++) {
-      car.update(1/60, p, l, play);
-      if (car.state !== 'drive') continue;
-      const q = car.world(32, PLOW.GROUND, {});
-      assert.equal(q.y, g.baseY(q.x)); bases.add(q.y);
+    const cars = g.spans.map((span, i) => new Plow(g, {
+      dir: i === 1 ? -dir : dir, span, scale: 1.3 + i * 0.5, speed: 230 + i * 40, delay: 0, fullPass: true,
+    }));
+    let together = false, independent = false;
+    for (let i = 0; i < 360 && g.plows.length; i++) {
+      for (const [k, car] of cars.entries()) {
+        const prev = car.frontLx;
+        car.update(1/30, p, l, play);
+        if (!car.active) continue;
+        const [left, right] = [[0, 301], [301, 908], [908, 1200]][k];
+        for (const box of [car.bodyBounds(), car.bladeBounds()]) {
+          assert(box.left >= g.x + left - 1e-6 && box.right <= g.x + right + 1e-6);
+        }
+        assert((car.frontLx - prev) * car.dir >= 0);
+        assert(Math.abs(car.frontLx - prev) <= car.vmax / 30 + 1e-6);
+        if (car.state !== 'drive') continue;
+        const q = car.world(32, PLOW.GROUND, {});
+        assert.equal(q.y, k === 1 ? 628 : 700);
+      }
+      together ||= cars.every(c => c.state === 'drive' && c.pop === 1);
+      independent ||= cars.some(c => c.done) && cars.some(c => c.state === 'drive');
     }
-    assert.deepEqual([...bases].sort(), [628, 700]);
-    assert(car.done && !play.stacks.length);
+    assert(together && independent && cars.every(c => c.done) && !g.plows.length);
+    assert.deepEqual(play.stacks.map(s => s.lx), []);
   }
+});
+
+test('手动与自动派车复用原雪量门槛，忙碌区段不会重复出车，窄段按整车宽度取舍', () => {
+  const { g, p, play, sync, l } = setup();
+  const send = manual => groundPlows(g, play, { visible: false }, manual, 1);
+  g.mass = 400;
+  assert.equal(send(false).length, 0);
+  g.mass++;
+  g.peak = 170;
+  const cars = send(false);
+  assert.deepEqual(cars.map(c => c.span), [[0, 301], [301, 908], [908, 1200]]);
+  assert(cars.every(c => c.delay === 1.2 && c.s === 3.4));
+  assert.equal(send(true).length, 0);
+  for (let i = 0; i < 200; i++) {
+    for (const car of cars) {
+      car.update(1/30, p, l, play);
+      const box = car.bodyBounds();
+      assert(box.left >= car.left - 1e-6 && box.right <= car.right + 1e-6);
+    }
+    if (cars.some(c => c.done)) break;
+  }
+  assert(cars[0].done || cars[2].done);
+  assert(!cars[1].done);
+  assert.equal(send(true).length, cars.filter(c => c.done).length);
+  sync({ ...bottom, x0: 48, x1: 1060, y0: 625 });
+  g.mass = 0;
+  const next = send(true);
+  assert.deepEqual(next.map(c => c.span), [[48, 1060], [1060, 1200]]);
+  assert(next[1].s >= 1.3 && next[1].s * PLOW.W < 140);
+  assert.equal(send(true).length, 0);
+});
+
+test('Dock 伸缩只重算前方终点，不能挤动车身或让撤车动画越界', () => {
+  const { g, l, sync, p, play } = setup();
+  const car = new Plow(g, { span: g.spans[0], dir: 1, scale: 1.3, delay: 0, speed: 230 });
+  for (let i = 0; i < 60; i++) car.update(1/60, p, l, play);
+  const x = car.frontLx;
+  sync({ ...bottom, x0: 321 });
+  assert.equal(car.frontLx, x);
+  assert.equal(car.endLx, 321 - (PLOW.W - PLOW.BLADE_FRONT) * car.s);
+  assert.equal(g.plowAt(320), car);
+  sync({ ...bottom, x0: x - 2 });
+  assert(car.abort && car.done && !g.plows.length);
+  for (const dir of [-1, 1]) {
+    const incoming = new Plow(g, { span: g.spans[1], dir, scale: 2, delay: 0, speed: 250, fullPass: true });
+    incoming.update(1/60, p, l, play);
+    incoming.update(1/60, p, l, play);
+    incoming.abort = true;
+    incoming.update(1/60, p, l, play);
+    assert(!g.plows.length && !incoming.active && incoming.done);
+  }
+});
+
+test('台阶改变时不搬动车辆，隐藏、侧置与无 Dock 的副屏沿连续底边行驶', () => {
+  const { g, p, play, sync, l } = setup();
+  const send = () => groundPlows(g, play, { visible: false }, true, 0);
+  const [left, top, right] = send();
+  for (let i = 0; i < 60; i++) for (const c of g.plows) c.update(1/60, p, l, play);
+  sync({ ...bottom, y0: 610 });
+  assert(top.done && top.abort && !top.active && left.active && right.active);
+  assert.equal(g.plowAt(35), left);
+  assert.equal(g.plowAt(998), right);
+  assert.equal(send().length, 1);
+  sync(null);
+  assert(g.plows.length === 0 && left.done && right.done);
+  for (const dock of [null, { edge: 'left', x0: 0, y0: 150, x1: 60, y1: 550 }]) {
+    sync(dock);
+    const cars = send();
+    assert.equal(cars.length, 1);
+    const [car] = cars;
+    assert.deepEqual([car.left, car.right], [0, 1200]);
+    for (let i = 0; i < 300 && !car.done; i++) {
+      car.update(1/30, p, l, play);
+      if (car.state === 'drive') assert.equal(car.world(32, PLOW.GROUND, {}).y, 700);
+    }
+    assert(car.done);
+  }
+  const [single] = send();
+  sync(bottom);
+  assert(single.done && single.abort && send().length === 3);
+});
+
+test('铲刃、雪堆、卸雪和落雪都遵守同一侧的非整列边界，雪人跨层相交也不碎', () => {
+  for (const [index, dir, lx] of [[0, 1, 302], [1, -1, 300], [1, 1, 909], [2, -1, 907]]) {
+    const { g, p, play, l, sync } = setup();
+    sync({ ...bottom, y0: 690 });
+    const span = g.spans[index];
+    const car = new Plow(g, { span, dir, scale: 1.5, speed: 270, delay: 0 });
+    const other = { roof: g, lx, balls: [13, 10, 8].map(r => ({ r, mass: Math.PI*r*r })) };
+    play.stacks.push(other);
+    const inLane = i => g.spanAt(g.colX(i)) === span;
+    g.h.fill(8);
+    play.place(other);
+    assert(!play.hasMan(g, span));
+    // 直接送入一个几何上确实相交的铲刃，检验碰撞函数本身也拒绝隔层命中。
+    play.collide(g, { left: lx - 3, right: lx + 3, top: 600, bottom: 700, dir }, p, span);
+    for (let i = 0; i < 300 && !car.done; i++) car.update(1/30, p, l, play);
+    assert(car.done && play.stacks.includes(other));
+    assert(g.h.every((h, i) => inLane(i) ? h === 0 : h === 8));
+    assert(p.counts[T.CLUMP] && p.counts[T.POWDER]);
+    g.h.fill(0);
+    g.deposit((dir > 0 ? car.right : car.left) - dir, 20, 8);
+    g.relax(1/30, () => {});
+    assert(g.h.every((h, i) => inLane(i) || !h));
+    assert.equal(l.hit(500, 696, 699), null);
+  }
+});
+
+test('满宽 Dock 只有顶面一辆，极窄 Dock 两侧独立，屏外矩形不分段', () => {
+  const { g, sync, play } = setup();
+  const send = () => groundPlows(g, play, { visible: false }, true, 0);
+  sync({ ...bottom, x0: -10, x1: 1210 });
+  assert.deepEqual(send().map(c => c.span), [[0, 1200]]);
+  assert.equal(g.baseY(1200), 628);
+  assert(g.drop.every(d => d === -72));
+  sync({ ...bottom, x0: 589, x1: 621 });
+  assert.deepEqual(send().map(c => c.span), [[0, 589], [621, 1200]]);
+  assert.equal(g.plows.length, 2);
+  sync({ ...bottom, x0: 1250, x1: 1600 });
+  assert.equal(g.dock, null);
+  assert.deepEqual(send().map(c => c.span), [null]);
 });

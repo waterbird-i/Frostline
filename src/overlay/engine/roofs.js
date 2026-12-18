@@ -61,7 +61,8 @@ export class Roof {
     this.spillL = 0; this.spillR = 0;
     this.melting = false;
     this.mass = 0;
-    this.plow = null;
+    this.plows = [];
+    this.spans = [];
     this.visible = true;
     this.lastSeen = 0;
   }
@@ -91,20 +92,40 @@ export class Roof {
       }
       this.radius = -1;
     }
+    const resized = this.w !== w;
     this.w = w;
-    if (radius !== this.radius || this.dock?.start !== dock?.start ||
+    if (resized || radius !== this.radius || this.dock?.start !== dock?.start ||
         this.dock?.end !== dock?.end || this.dock?.drop !== dock?.drop) {
       this.dock = dock;
       this.radius = radius;
       this.drop = new Float32Array(n);
       for (let i = 0; i < n; i++) this.drop[i] = this.cornerDrop(this.colX(i));
+      // 以实测台阶为界，右端点归下一段。雪柱、车辆和角色共用这组局部坐标。
+      const previous = this.spans;
+      this.spans = dock ? [[0, dock.start], [dock.start, dock.end], [dock.end, w]] : [[0, w]];
+      if (this.kind === 'ground') {
+        for (const p of [...this.plows]) p.recheckSpan(this.spans[previous.indexOf(p.span)]);
+      }
     }
+  }
+
+  spanIndex(lx) {
+    const d = this.dock;
+    if (!d || lx < d.start) return 0;
+    return lx < d.end || d.end === this.w ? 1 : 2;
+  }
+
+  spanAt(lx) { return this.spans[this.spanIndex(lx)]; }
+  lastColumn(right) { return right === this.w ? this.n - 1 : Math.ceil(right / CELL) - 1; }
+
+  plowAt(lx) {
+    return this.plows.find(p => p.active && (!p.span || p.span === this.spanAt(lx)));
   }
 
   colX(i) { return Math.min(i * CELL, this.w); }
 
   cornerDrop(lx) {
-    if (this.dock) return lx >= this.dock.start && lx < this.dock.end ? this.dock.drop : 0;
+    if (this.dock) return this.spanIndex(lx) === 1 ? this.dock.drop : 0;
     const r = this.radius;
     if (r <= 0) return 0;
     let d = 0;
@@ -118,6 +139,9 @@ export class Roof {
     const i = Math.floor(f);
     if (i < 0 || i >= this.n) return 0;
     if (i === this.n - 1) return this.h[i];
+    if (this.dock && this.drop[i] !== this.drop[i + 1]) {
+      return this.h[this.spanAt(lx) === this.spanAt(this.colX(i)) ? i : i + 1];
+    }
     const t = f - i;
     return this.h[i] * (1 - t) + this.h[i + 1] * t;
   }
@@ -128,8 +152,9 @@ export class Roof {
   deposit(lx, mass, radius) {
     if (this.maxH <= 0.5) return;
     const r = Math.max(CELL * 1.01, radius);
-    const i0 = Math.max(0, Math.floor((lx - r) / CELL));
-    const i1 = Math.min(this.n - 1, Math.ceil((lx + r) / CELL));
+    const [left, right] = this.spanAt(lx);
+    const i0 = Math.max(Math.ceil(left / CELL), Math.floor((lx - r) / CELL));
+    const i1 = Math.min(this.lastColumn(right), Math.ceil((lx + r) / CELL));
     let wsum = 0;
     for (let i = i0; i <= i1; i++) wsum += Math.max(0, 1 - Math.abs(i * CELL - lx) / r);
     if (wsum <= 0) return;
@@ -159,17 +184,26 @@ export class Roof {
   relax(dt, onSpill) {
     const h = this.h, drop = this.drop, n = this.n;
     const step = this.slope * CELL;
-    const plow = this.plow;
-    // columns under the plow body are a wall: nothing flows into them
-    let wall0 = -1, wall1 = -1;
-    if (plow && plow.active) { wall0 = Math.floor(plow.rearLx / CELL); wall1 = Math.ceil(plow.frontLx / CELL); if (wall0 > wall1) { const t = wall0; wall0 = wall1; wall1 = t; } }
+    // 各车身下方都阻止雪回流。复用掩码，避免逐列遍历所有车辆。
+    let walls = null;
+    if (this.plows.length) {
+      if (!this.walls || this.walls.length < n) this.walls = new Uint8Array(n);
+      walls = this.walls.fill(0);
+      for (const p of this.plows) {
+        if (!p.active) continue;
+        const lo = Math.max(p.first, Math.floor(Math.min(p.rearLx, p.frontLx) / CELL));
+        const hi = Math.min(p.last, Math.ceil(Math.max(p.rearLx, p.frontLx) / CELL));
+        if (lo <= hi) walls.fill(1, lo, hi + 1);
+      }
+    }
     for (let pass = 0; pass < 3; pass++) {
       const fwd = (pass & 1) === 0;
       for (let k = 0; k < n - 1; k++) {
         const i = fwd ? k : n - 2 - k;
         const j = i + 1;
-        const blockedI = i >= wall0 && i <= wall1;
-        const blockedJ = j >= wall0 && j <= wall1;
+        if (this.dock && drop[i] !== drop[j]) continue;
+        const blockedI = walls && walls[i];
+        const blockedJ = walls && walls[j];
         const si = h[i] - drop[i];
         const sj = h[j] - drop[j];
         const diff = si - sj;
@@ -188,7 +222,8 @@ export class Roof {
     if (this.flux.length < n) this.flux = new Float32Array(n);
     const flux = this.flux;
     for (let i = 0; i < n - 1; i++) {
-      flux[i] = (i >= wall0 - 1 && i <= wall1) ? 0 : k * (h[i] - h[i + 1]);
+      flux[i] = (walls && (walls[i] || walls[i + 1])) || (this.dock && drop[i] !== drop[i + 1])
+        ? 0 : k * (h[i] - h[i + 1]);
     }
     for (let i = 0; i < n - 1; i++) {
       const f = flux[i];
@@ -202,8 +237,8 @@ export class Roof {
       if (this.spillL > 7) { onSpill(this, 0, this.spillL, -1); this.spillL = 0; }
       if (this.spillR > 7) { onSpill(this, this.w, this.spillR, 1); this.spillR = 0; }
     } else {
-      h[0] = Math.min(h[0], h[1]);
-      h[n - 1] = Math.min(h[n - 1], h[n - 2]);
+      if (drop[0] === drop[1]) h[0] = Math.min(h[0], h[1]);
+      if (drop[n - 1] === drop[n - 2]) h[n - 1] = Math.min(h[n - 1], h[n - 2]);
     }
     let m = 0, mx = 0;
     for (let i = 0; i < n; i++) { m += h[i]; if (h[i] > mx) mx = h[i]; }
@@ -279,7 +314,7 @@ export class Ledges {
     for (const [id, r] of this.roofs) {
       if (!seen.has(id)) {
         this.roofs.delete(id);
-        if (r.plow) r.plow.abort = true;
+        for (const p of r.plows) p.abort = true;
         r.placed = false;
         this.parked.set(id, r);
       }
@@ -292,10 +327,11 @@ export class Ledges {
     const g = this.ground;
     const gr = env.ground || { x: 0, y: env.H, w: env.W };
     g.x = gr.x; g.y = gr.y; g.z = -1;
-    // 沿用已有的逐列基底偏移。切换 Dock 时保留同一高度场、雪球和铲车的引用。
+    // 切换 Dock 时保留同一高度场和雪球，只有仍放得下的车辆可以继续。
     const d = this.clip?.dock;
-    const dock = d?.edge === 'bottom' && d.x1 > d.x0 && d.y0 < g.y
-      ? { start: d.x0 - g.x, end: d.x1 - g.x, drop: d.y0 - g.y } : null;
+    const dock = d?.edge === 'bottom' && d.x1 > d.x0 && d.y0 < g.y && d.y1 > d.y0 &&
+        d.x1 > g.x && d.x0 < g.x + gr.w
+      ? { start: Math.max(0, d.x0 - g.x), end: Math.min(gr.w, d.x1 - g.x), drop: d.y0 - g.y } : null;
     g.setGeometry(Math.max(CELL * 2, gr.w), 0, null, dock);
     g.maxH = env.maxGroundSnow;
     g.clampTo(g.maxH);
@@ -335,7 +371,8 @@ export class Ledges {
     const glx = px - g.x;
     if (glx >= 0 && glx <= g.w) {
       const sy = g.surfaceY(glx);
-      if (y1 >= sy) return { roof: g, lx: glx, sy };
+      // 从底边飞进 Dock 背后的雪团不能穿过台阶，瞬间落到顶面。
+      if (y1 >= sy && (!g.dock || y0 <= g.baseY(glx) + 1)) return { roof: g, lx: glx, sy };
     }
     return null;
   }
