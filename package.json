@@ -1,7 +1,7 @@
 {
   "name": "xueqi",
   "productName": "雪栖",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "让雪花在窗口上堆积，等红色铲雪车来清雪。",
   "main": "src/main/main.js",
   "author": {
