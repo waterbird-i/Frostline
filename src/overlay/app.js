@@ -7,7 +7,7 @@ import { Plow, groundPlows } from './engine/plow.js';
 import { Stroke } from './engine/stroke.js';
 import { SnowPlay } from './engine/snowplay.js';
 import { Dodo } from './engine/dodo.js';
-import { DODO_HIT, DodoEvents, originalClips } from './engine/dodoEvents.js';
+import { DodoEvents, originalClips } from './engine/dodoEvents.js';
 
 const api = window.frost;
 const canvas = document.getElementById('c');
@@ -39,6 +39,9 @@ const ledges = new Ledges();
 const play = new SnowPlay(ledges);
 const stroke = new Stroke();
 const dodo = new Dodo(ledges.ground);
+const dark = new Dodo(ledges.ground, { dark: true });
+const companions = [dodo, dark];
+let dragged = null;
 const P = new Particles(14000);
 let plows = [];
 let renderer = null;
@@ -205,7 +208,7 @@ function triggerPlows(reason) {
     delay += rand(0.35, 0.7);
   }
   const g = ledges.ground;
-  plows.push(...groundPlows(g, play, dodo, g.dock ? reason === 'manual' : force, delay + 0.2));
+  plows.push(...groundPlows(g, play, dodo, g.dock ? reason === 'manual' : force, delay + 0.2, dark));
 }
 
 function interactive() {
@@ -214,7 +217,8 @@ function interactive() {
 
 function resetInput() {
   play.cancel();
-  dodo.events?.cancel();
+  dragged?.events.cancel();
+  dragged = null;
   play.hover = null;
   stroke.reset();
   if (S.sentHit) api.hit?.({ epoch: S.epoch, token: S.token });
@@ -225,8 +229,9 @@ function resetInput() {
 function hitTarget() {
   if (!interactive()) return null;
   if (play.drag) return { token: S.token, id: play.drag.ball.id };
-  if (dodo.events?.grab) return { token: S.token, id: DODO_HIT };
-  return dodo.events?.target(S.cursor) ?? (S.leaving ? null : play.target(S.cursor));
+  if (dragged) return { token: S.token, id: dragged.events.id };
+  // 后画的角色优先。按下后固定捕获者，交叉拖动不会把令牌交给另一只。
+  return dark.events?.target(S.cursor) ?? dodo.events?.target(S.cursor) ?? (S.leaving ? null : play.target(S.cursor));
 }
 
 function publishHit() {
@@ -241,8 +246,10 @@ function publishHit() {
 }
 
 function onDrag(e) {
+  const picked = companions.find(d => d.events && d.events.id === e.id);
   if (e.kind === 'down' && interactive() &&
-      (e.id === DODO_HIT ? dodo.events?.begin(e, true) : !S.leaving && play.begin(e.id, e))) {
+      (picked ? picked.events.begin(e, true) : !S.leaving && play.begin(e.id, e))) {
+    dragged = picked;
     stroke.reset();
     S.token = e.token;
     publishHit();
@@ -253,10 +260,13 @@ function onDrag(e) {
     resetInput();
   } else if (e.token === S.token) {
     if (e.kind === 'up' && interactive()) {
-      if (e.id === DODO_HIT) dodo.events?.release(e, ledges);
+      if (dragged) dragged.events.release(e, ledges, dragged === dodo ? dark : dodo);
       else {
         const man = play.release(e, P);
-        if (man && !dodo.events?.perch && S.settings.dodo && dodo.character === 'dodo') dodo.reactions.invitation = man;
+        if (man && S.settings.dodo && dodo.character === 'dodo') {
+          const guest = companions.find(d => !d.events?.locked && !d.busy);
+          if (guest) guest.reactions.invitation = man;
+        }
       }
     }
     resetInput();
@@ -267,7 +277,7 @@ function onCommand(c) {
   if (c.type === 'clear' || c.type === 'snooze') {
     resetInput();
     play.clear();
-    dodo.stop();
+    for (const d of companions) d.stop();
   }
   switch (c.type) {
     case 'farewell':
@@ -278,12 +288,20 @@ function onCommand(c) {
       }
       S.leaving = true;
       resetInput();
-      dodo.stop();
-      dodo.events.play('exit');
+      for (const d of companions) {
+        d.stop();
+        d.events.play('exit');
+      }
       break;
     case 'dodo': {
-      const available = S.active && !S.suspended && S.settings.dodo && S.clearing <= 0;
-      const result = !available ? 'empty' : dodo.events?.perch ? 'perched' : dodo.request();
+      let result = 'empty';
+      if (S.active && !S.suspended && S.settings.dodo && S.clearing <= 0) {
+        result = dodo.request();
+        if (dodo.character === 'dodo' && result !== 'ready') {
+          if (dodo.events?.perch && dark.events?.perch) result = 'perched';
+          else if (!dark.events?.perch) result = dark.request();
+        }
+      }
       api.dodo?.(result);
       break;
     }
@@ -370,8 +388,8 @@ function step(dt, elapsed = dt) {
   if (interactive()) {
     const c = api.cursor();
     if (c) { c.x -= S.offX; c.y -= S.offY; }
-    if (dodo.events?.grab) {
-      dodo.events.move(c);
+    if (dragged) {
+      dragged.events.move(c);
       S.cursor = null;
     } else if (S.leaving) {
       S.cursor = c;
@@ -502,14 +520,17 @@ function step(dt, elapsed = dt) {
   play.step(dt, P);
   if (set.dodo && S.active && !S.suspended && S.clearing <= 0) {
     const g = ledges.ground;
-    const busy = plows.some(p => p.roof !== g || p.span === g.spanAt(dodo.lx));
-    dodo.step(dt, P, g.peak > 0.25, !play.drag && !busy, play);
-    if (S.leaving && dodo.events.finished && !S.departed) {
+    for (const d of companions) {
+      if (d.dark && dodo.character !== 'dodo') continue;
+      const busy = plows.some(p => p.roof !== g || p.span === g.spanAt(d.lx));
+      d.step(dt, P, g.peak > 0.25, !play.drag && !busy, play);
+    }
+    if (S.leaving && companions.every(d => d.events.finished) && !S.departed) {
       S.departed = true;
       api.dodo?.('farewell-done');
     }
   }
-  play.blockers(dodo, plows);
+  play.blockers(dodo, plows, dark);
   if (plows.some(p => p.done)) {
     plows = plows.map(p => p.done ? p.retry(play) : p).filter(Boolean);
   }
@@ -529,7 +550,7 @@ function step(dt, elapsed = dt) {
 function anythingVisible() {
   // 空雪时也要让清场倒计时归零，避免恢复后又在清场分支里立即休眠。
   if (S.clearing > 0) return true;
-  if (play.drag || play.stacks.some(s => play.present(s)) || dodo.busy || dodo.visible) return true;
+  if (play.drag || play.stacks.some(s => play.present(s)) || companions.some(d => d.busy || d.visible)) return true;
   if (P.n > 0 || plows.length || S.frost > 0.004 || S.intensity > 0.002) return true;
   if (ledges.ground.peak > 0.02 || ledges.ground.rim?.sides.some(s => s.chunks.length > 0)) return true;
   for (const r of ledges.list) if (r.peak > 0.02) return true;
@@ -547,10 +568,12 @@ function frame(ts) {
   S.lastTs = ts;
   S.acc += dt;
   // 只有伙伴在空桌面待机时，低频检查鼠标，避免整屏持续高速重绘。
-  if (dodo.visible && (!dodo.events?.current || dodo.events.current.name === 'idle') &&
-      !dodo.events?.grab && !dodo.busy && !dodo.walk && !dodo.jump &&
+  if (S.acc < 1 / 15 && dodo.visible && !dragged && !play.drag &&
       !P.n && !plows.length && !play.stacks.length && !S.frost && !S.clearing &&
-      ledges.ground.peak <= 0.02 && !ledges.list.length && targetIntensity() <= 0 && S.acc < 1 / 15) return;
+      ledges.ground.peak <= 0.02 && targetIntensity() <= 0 &&
+      companions.every(d => (!d.events?.current || d.events.current.name === 'idle') &&
+        !d.busy && !d.walk && !d.jump && !d.reactions.current) &&
+      ledges.list.every(r => r.peak <= 0.02 && Math.abs(r.vx) + Math.abs(r.vy) < 1)) return;
   if (q.cap && S.acc < 1 / q.cap - 0.002) return;
   const elapsed = S.acc;
   dt = Math.min(elapsed, 1 / 15);
@@ -562,7 +585,7 @@ function frame(ts) {
   }
 
   step(dt, elapsed);
-  renderer.render({ windows: ledges.windows, roofs: ledges.list, ground: ledges.ground, plows, play, dodo, P, frost: S.frost, time: S.time, clip: ledges.clip });
+  renderer.render({ windows: ledges.windows, roofs: ledges.list, ground: ledges.ground, plows, play, companions, P, frost: S.frost, time: S.time, clip: ledges.clip });
   publishHit();
   if (S.snapshot) { debugSnapshot(S.snapshot); S.snapshot = null; }
 
@@ -631,6 +654,7 @@ async function boot() {
   S.suspended = init.suspended;
   S.settings = init.settings;
   dodo.character = S.settings.dodoCharacter;
+  dark.character = 'dodo';
   S.active = init.runtime.active;
   S.idleSec = init.idle || 0;
   S.lastDevicePR = window.devicePixelRatio || 1;
@@ -645,15 +669,16 @@ async function boot() {
     S.epoch = epoch;
     S.suspended = suspended;
     S.acc = S.lastTs = 0;
-    if (suspended) dodo.stop();
+    if (suspended) for (const d of companions) d.stop();
     else start();
   });
   api.on('overlay:settings', (s) => {
     const q0 = S.settings.quality;
     if (S.settings.dodo !== s.dodo || dodo.character !== s.dodoCharacter) {
-      if (dodo.events?.grab || S.sentHit?.id === DODO_HIT) resetInput();
+      if (dragged || companions.some(d => d.events && S.sentHit?.id === d.events.id)) resetInput();
       dodo.events?.reset();
       dodo.reactions.reset();
+      dark.stop();
     }
     S.settings = s;
     // 换形象只改变绘制，保留脚下位置、已捧起的雪和飞行中的球。
@@ -681,11 +706,11 @@ async function boot() {
 
   // debugging hook (DevTools): window.__frost
   window.__frost = {
-    S, ledges, play, dodo, stroke, P, get plows() { return plows; }, command: onCommand,
+    S, ledges, play, dodo, companions, stroke, P, get plows() { return plows; }, command: onCommand,
     // deterministic fast-forward for visual testing (works even when rAF is throttled)
     advance(seconds, dt = 1 / 60) {
       for (let t = 0; t < seconds; t += dt) step(dt);
-      renderer.render({ windows: ledges.windows, roofs: ledges.list, ground: ledges.ground, plows, play, dodo, P, frost: S.frost, time: S.time, clip: ledges.clip });
+      renderer.render({ windows: ledges.windows, roofs: ledges.list, ground: ledges.ground, plows, play, companions, P, frost: S.frost, time: S.time, clip: ledges.clip });
       publishHit();
       return { n: P.n, roofs: ledges.list.map((r) => +(r.peak || 0).toFixed(1)), ground: +(ledges.ground.peak || 0).toFixed(1), plows: plows.length };
     },
@@ -693,9 +718,11 @@ async function boot() {
   // 在注册 IPC 后解码，加载期间仍响应暂停、设置变更与退出。
   try {
     const clips = await originalClips();
-    dodo.events = new DodoEvents(dodo, clips);
-    if (init.welcome && S.active && !S.suspended && S.settings.dodo &&
-        dodo.character === 'dodo' && !dodo.busy && !S.leaving) dodo.events.play('appear');
+    for (const d of companions) {
+      d.events = new DodoEvents(d, clips);
+      if (init.welcome && S.active && !S.suspended && S.settings.dodo &&
+          dodo.character === 'dodo' && !d.busy && !S.leaving) d.events.play('appear');
+    }
   } catch (error) {
     console.warn('[雪栖] 原作动画读取失败，保留雪地动作', error);
   }

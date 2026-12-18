@@ -144,10 +144,10 @@ export class SnowPlay {
   }
 
   // 雪人、铲车和小鸟都不能借用身后雪球的命中范围。
-  blockers(dodo, plows) {
+  blockers(dodo, plows, partner) {
     this.cover.length = 0;
     if (!this.stacks.length) return;
-    if (dodo.visible) this.cover.push({ x: dodo.x, y: dodo.y - 31, w: 34, h: 35 });
+    for (const d of [dodo, partner]) if (d?.visible) this.cover.push({ x: d.x, y: d.y - 31, w: 34, h: 35 });
     for (const p of plows) {
       if (!p.active || p.done) continue;
       const center = p.world(32, 18, {});

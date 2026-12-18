@@ -43,6 +43,7 @@ export class Renderer {
     this.W = 1; this.H = 1;
     this.time = 0;
     this.light = 0;
+    this.inkPainters = new Map();
 
     this.occ = compile(gl, OCC_VS, OCC_FS, 'occ');
     this.pile = compile(gl, PILE_VS, PILE_FS, 'pile');
@@ -480,7 +481,7 @@ export class Renderer {
 
   // ------------------------------------------------------------------ frame
   // clip: optional {x0,y0,x1,y1} in DIP. Nothing is drawn outside it (on Windows: the taskbar).
-  render({ windows, roofs, ground, plows, P, frost, time, clip, play, dodo }) {
+  render({ windows, roofs, ground, plows, P, frost, time, clip, play, companions }) {
     const gl = this.gl;
     const W = this.W, H = this.H;
     gl.viewport(0, 0, this.canvas.width, this.canvas.height);
@@ -524,16 +525,17 @@ export class Renderer {
         this.batches.front.push(ground.x + s.x, s.y, size, size, dir * (s.age * (8 + k * 2) + k), 0, this.texRegs[5 + (k & 1)], 1, 1, 1, 1);
       }
     }
-    if (play) winterSprites(this.batches.ledge, this.reg, play, dodo, time);
+    if (play) winterSprites(this.batches.ledge, this.reg, play, companions, time);
     for (const p of plows) p.draw(this.batches.ledge, this.batches.add, this.reg);
 
     gl.useProgram(this.sprite.p);
     gl.uniform2f(this.sprite.u.u_res, W, H);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.tex);
-    if (play && dodo?.visible && dodo.character !== 'bird') {
-      this.paintInk ??= inkTilePainter();
-      const bounds = this.paintInk(gl, dodo.inkPose());
+    if (play) for (const dodo of companions) {
+      if (!dodo.visible || dodo.character === 'bird') continue;
+      if (!this.inkPainters.has(dodo)) this.inkPainters.set(dodo, inkTilePainter(dodo.dark));
+      const bounds = this.inkPainters.get(dodo)(gl, dodo.inkPose());
       if (dodo.events) dodo.events.ink = bounds;
     }
     gl.uniform1i(this.sprite.u.u_tex, 0);

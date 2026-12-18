@@ -56,9 +56,8 @@ async function main() {
     window.advance = t => {
       f.S.running = false;
       f.advance(t);
-      const d = f.dodo;
-      return { x: d.x, y: d.y,
-        roof: d.events.perch?.roof.id, grabbed: !!d.events.grab, air: !!d.events.air, visible: d.visible };
+      return f.companions.map(d => ({ x: d.x, y: d.y, id: d.events.id,
+        roof: d.events.perch?.roof.id, grabbed: !!d.events.grab, air: !!d.events.air, visible: d.visible }));
     };
   })()`);
   assert.equal(win.isVisible(), false);
@@ -75,66 +74,62 @@ async function main() {
     await js('__frost.S.running = false');
   }
   let token = 0;
-  async function drag(x, foot, label) {
-    const d = await advance();
+  async function drag(index, x, foot, label) {
+    const d = (await advance())[index];
     const grip = { x: d.x, y: d.y - 33 };
     cursor(grip);
     await advance();
-    await until(() => hit?.id === Number.MAX_SAFE_INTEGER, 'dodo 命中');
+    await until(() => hit?.id === d.id, '伙伴命中 ' + index);
     send('overlay:drag', { kind: 'down', ...grip, id: hit.id, token: ++token });
-    assert.ok((await advance()).grabbed);
+    assert.ok((await advance())[index].grabbed);
     const end = { x, y: foot - 33 };
     cursor(end);
-    const moving = await advance(0.08);
+    const moving = (await advance(0.08))[index];
     assert.ok(moving.grabbed && moving.air && Math.abs(moving.x - x) < 0.01);
     if (label) await snapshot(label);
-    send('overlay:drag', { kind: 'up', ...end, id: Number.MAX_SAFE_INTEGER, token });
+    send('overlay:drag', { kind: 'up', ...end, id: d.id, token });
     cursor({ x: -999, y: -999 });
-    const result = await advance(0.25);
-    assert.ok(!result.grabbed);
-    return result;
+    const pair = await advance(0.25);
+    assert.ok(!pair[index].grabbed);
+    return pair;
   }
-  const a = { id: 13, owner: 'A', x: 90, y: 205, w: 500, h: 220 };
-  const b = { id: 14, owner: 'B', x: 525, y: 335, w: 360, h: 175 };
+  const a = { id: 13, owner: '备忘录', x: 90, y: 205, w: 500, h: 220 };
+  const b = { id: 14, owner: '音乐', x: 525, y: 335, w: 360, h: 175 };
   windows([a, b]);
   await advance(0.2);
-  let d = await drag(215, 193, '01-drag');
-  assert.equal(d.roof, a.id);
+  let pair = await drag(0, 215, 193, '01-drag');
+  assert.equal(pair[0].roof, a.id);
+  pair = await drag(1, 465, a.y + 33);
+  assert.deepEqual(pair.map(d => [d.roof, d.y]), [[13, 205], [13, 205]]);
   await advance(2.3);
-  await snapshot('02-perch');
+  await snapshot('02-together');
   cursor({ x: 215, y: a.y + 1 });
   await advance();
   assert.equal(await js('__frost.S.sentHit'), null);
   windows([{ ...a, x: 175, w: 400, y: 160 }, b]);
-  d = await advance();
-  assert.deepEqual([d.x, d.y], [275, 160]);
+  pair = await advance();
+  assert.deepEqual(pair.map(d => [d.x, d.y]), [[275, 160], [475, 160]]);
   await snapshot('03-follow');
-  d = await drag(750, b.y + 33);
-  assert.equal(d.roof, b.id);
+  pair = await drag(1, 750, 335);
+  assert.deepEqual(pair.map(d => d.roof), [13, 14]);
   await advance(2.3);
   await snapshot('04-switch');
-  d = await drag(350, 382);
-  assert.ok(d.air && !d.roof);
+  pair = await drag(0, 350, 382);
+  assert.ok(pair[0].air && !pair[0].roof && pair[1].roof === 14);
   await advance(1);
-  d = await drag(750, b.y);
-  assert.equal(d.roof, b.id);
   windows([]);
-  d = await advance(0.15);
-  assert.ok(d.air && !d.roof && d.y > b.y);
+  pair = await advance(0.15);
+  assert.ok(pair[1].air && !pair[1].roof && pair[1].y > b.y);
   await snapshot('05-detach');
-  d = await advance(3);
-  assert.ok(d.visible && !d.air && !d.roof && d.y === origin.height);
+  pair = await advance(3);
+  assert.ok(pair.every(d => d.visible && !d.air && !d.roof && d.y === origin.height));
   await snapshot('06-ground');
-  windows([{ ...b, x: 170, y: 485 }, { ...a, y: 390, h: 80 }]);
-  await advance();
-  d = await drag(300, 80);
-  assert.ok(d.air && !d.roof && d.y > 80 && d.y < 390);
-  d = await advance(0.5);
-  assert.equal(d.roof, a.id);
-  assert.equal(d.y, 390);
-  await snapshot('07-high');
+  send('overlay:settings', { ...settings, dodoCharacter: 'bird' });
+  pair = await advance();
+  assert.ok(!pair[1].visible);
   assert.equal(win.isVisible(), false);
-  console.log('模拟输入与窗口通过，拖动、停靠、标题栏穿透、移动缩放、换窗、拖离、关窗回落、高处松手落到首扇窗。', scale, '×');
+  console.log('离屏验证通过，双角色命中、松手吸附、标题栏穿透、移动缩放、换窗、拖离、关窗回落和切换伙伴。');
+  console.log('覆盖层', origin.width, '×', origin.height, 'DIP，像素比', await js('devicePixelRatio'), '。画面保存在', out);
 }
 
 app.whenReady().then(main).then(() => app.quit()).catch(error => { console.error(error); app.exit(1); });

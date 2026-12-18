@@ -144,6 +144,26 @@ test('dodo 矩形上限不能借给雪球，尺寸变化、失去捕获和重新
   assert.deepEqual(win.messages.map(([, e]) => e.kind), ['down', 'cancel', 'down', 'up']);
 });
 
+test('两只 dodo 各自命中，共用局部窗，过期令牌不能抢走另一只的拖拽', t => {
+  const { hit, win, update, input } = setup(t);
+  const white = Number.MAX_SAFE_INTEGER, black = white - 1;
+  const box = { id: white, x: 305, y: 345, width: 70, height: 72 };
+  update(box);
+  const old = hit.lease.token, local = hit.win;
+  update({ ...box, id: black });
+  assert.equal(hit.win, local);
+  hit.input(local.webContents, 'down', old);
+  assert.ok(!hit.lease.down);
+  input('down');
+  update({ id: undefined });
+  update(box);
+  assert.equal(hit.lease.id, black);
+  input('up');
+  assert.deepEqual(win.messages.map(([, e]) => [e.kind, e.id]), [['down', black], ['up', black]]);
+  update({ ...box, id: black - 1, half: undefined });
+  assert.ok(!hit.lease && local.ignored);
+});
+
 for (const reason of ['blur', 'hide', 'unresponsive', 'render-process-gone', 'cancel', 'stale', 'no-pulse', 'off', 'cross', 'panel', 'space', 'clear', 'exit']) {
   test('命中撤销且不合成 · ' + reason, t => {
     const { hit, clock, o, win, update, input } = setup(t);

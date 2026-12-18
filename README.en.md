@@ -49,12 +49,12 @@ Missed the kick? Click 「换伙伴」 (Switch companion) to open 「图鉴」 (
 
 You can replay the animations offline without using up any snow on your desktop. Click 「在桌面扔雪球」 (Throw a snowball on the desktop) and dodo scoops up a ball of snow, then sends it flying with a kick, a header, or a flick of the antenna.
 
-Even on a bare desktop, you can grab the black-and-white dodo by the face and lift it up. Let go and dodo lands on the ground or on top of the Dock.
+Drag either the black or the white dodo to the top edge of a Finder or editor window and let go. Leave enough room above the window for dodo to stand. Both can share a ledge and follow it as you move or resize the window, even without snow. Drag one to another window or release it in open space to land on the ground or the Dock. Closing, minimizing, or covering the perch also sends dodo back down.
 
 <details>
 <summary>Click-through behavior, clearing snow, and folder icons</summary>
 
-- Clicks pass through the snow except at the center of a draggable snowball or the center of the black-and-white dodo’s face. Turn off 「设置 → 用鼠标拨雪」 (Settings → Interact with snow using the mouse) to disable rolling, sweeping, and dragging.
+- Clicks pass through the snow except at the center of a draggable snowball or on either dodo. Turn off 「设置 → 用鼠标拨雪」 (Settings → Interact with snow using the mouse) to disable rolling, sweeping, and dragging.
 - Dragging across displays cancels the drag. Both 「清空积雪」 (Clear snow) and 「暂停降雪」 (Pause snowfall) remove snowballs and snowmen. Right-click the snowflake to clear the snow, pause, or quit.
 - The 「文件夹」 (Folders) tab changes the system icons of folders you select or drop onto it. Restore their icons before moving those folders or clearing app data. Avoid using Xueqi and Frostline to change the same folder’s icon at the same time.
 

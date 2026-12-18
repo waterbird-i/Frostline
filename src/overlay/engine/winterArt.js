@@ -1,6 +1,6 @@
-import { INK_TILE } from './dodoArt.js';
+import { INK_TILE, DARK_TILE } from './dodoArt.js';
 
-// 雪球、雪人、渡渡鸟在启动时一次性绘入图集。黑白 dodo 独占下沿一格。
+// 雪球、雪人、渡渡鸟在启动时一次性绘入图集。黑白 dodo 占下沿两格。
 // 每个图块用中心为原点的 64 × 64 设计坐标，面板也复用这一套画笔。
 const TAU = Math.PI * 2;
 function oval(g, x, y, rx, ry, fill, angle = 0) {
@@ -135,6 +135,7 @@ export function drawPart(g, name) {
 
 export function winterAtlas(put) {
   put('inkHead', INK_TILE.x, INK_TILE.y, INK_TILE.size, INK_TILE.size, () => {});
+  put('inkDark', DARK_TILE.x, DARK_TILE.y, DARK_TILE.size, DARK_TILE.size, () => {});
   Object.entries(art).forEach(([name, draw], i) => {
     put(name, (i % 9) * 224, 308 + Math.floor(i / 9) * 232, 208, 208, g => {
       g.translate(104, 104); g.scale(3.25, 3.25); draw(g);

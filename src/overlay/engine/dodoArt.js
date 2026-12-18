@@ -205,8 +205,9 @@ export function drawInk(g, p) {
   }
 }
 
-// 图集右下角独立保留 256 方格。只更新这一格实际用到的缩小层，不重建全屏图集。
+// 图集右下角各留一格，按角色独立缓存动作，无需重复解码原作或重建图集。
 export const INK_TILE = { x: 1792, y: 768, size: 256, baseline: 218 };
+export const DARK_TILE = { ...INK_TILE, x: INK_TILE.x - INK_TILE.size };
 // 复用刚画出的 64 像素缩小层，原作帧和手绘动作都按可见轮廓取界，无需读回 WebGL。
 function inkBounds(g) {
   const n = g.canvas.width, a = g.getImageData(0, 0, n, n).data;
@@ -222,8 +223,8 @@ function inkBounds(g) {
     top: top * k - INK_TILE.baseline, bottom: bottom * k - INK_TILE.baseline };
 }
 
-export function inkTilePainter() {
-  const { x, y, size, baseline } = INK_TILE;
+export function inkTilePainter(dark) {
+  const { x, y, size, baseline } = dark ? DARK_TILE : INK_TILE;
   const levels = [0, 1, 2, 3].map((i) => {
     const c = document.createElement('canvas');
     c.width = c.height = size >> i;
@@ -240,6 +241,7 @@ export function inkTilePainter() {
       g.clearRect(0, 0, n, n);
       if (i === 0) {
         g.save();
+        if (dark) g.filter = 'invert(1) hue-rotate(180deg)';
         g.translate(size / 2, baseline);
         if (pose.original) g.drawImage(pose.original.canvas, -102, -pose.original.baseline);
         else drawInk(g, pose);
