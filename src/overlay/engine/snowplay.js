@@ -9,11 +9,18 @@ const PICKUP = 1 - (1 - 0.38) ** 3;
 const clamp = (x, a, b) => Math.max(a, Math.min(x, b));
 const radius = mass => Math.sqrt(mass / Math.PI);
 
+// 两层堆保留给玩家继续拼装。正在滚动、下落或被踢飞的单球还没落定。
+function plowTarget(s, roof, span) {
+  return s.roof === roof && (!span || roof.spanAt(s.lx) === span) &&
+    (s.balls.length === 3 || (s.balls.length === 1 && !s.fall && s.rollFrom == null));
+}
+
 function circleMeetsSweep(x, y, r, blade) {
   // 铲刃近似为窄矩形。首尾两次边界之间扫过的区域，圆角处也要检验真实距离。
   const dx = x - clamp(x, blade.left, blade.right);
   const dy = y - clamp(y, blade.top, blade.bottom);
-  return dx * dx + dy * dy <= r * r;
+  // 相切时，屏幕坐标相减的舍入误差可能略大于半径。
+  return dx * dx + dy * dy <= r * r + 1e-9;
 }
 
 export class SnowPlay {
@@ -61,8 +68,8 @@ export class SnowPlay {
     return s.roof === this.ledges.ground || this.ledges.roofs.get(s.roof.id) === s.roof;
   }
 
-  hasMan(roof, span) {
-    return this.stacks.some(s => s.roof === roof && s.balls.length === 3 && (!span || roof.spanAt(s.lx) === span));
+  hasPlowTarget(roof, span) {
+    return this.stacks.some(s => plowTarget(s, roof, span));
   }
 
   roll(roof, lx, dir, stack, y) {
@@ -320,11 +327,14 @@ export class SnowPlay {
     if (!blade) return;
     for (let i = this.stacks.length - 1; i >= 0; i--) {
       const s = this.stacks[i];
-      if (s.roof !== roof || s.balls.length !== 3 || !this.present(s)) continue;
-      if (blade.span && roof.spanAt(s.lx) !== blade.span) continue;
+      if (!plowTarget(s, roof, blade.span) || !this.present(s)) continue;
       this.place(s);
       if (!s.balls.some(b => circleMeetsSweep(b.x, b.y, b.r, blade))) continue;
       this.stacks.splice(i, 1);
+      if (s.balls.includes(this.hover)) this.hover = null;
+      if (this.drag?.snap?.s === s) this.drag.snap = null;
+      // 拆开两层堆后底球可能被铲掉，取消拖动时只归还手里这一颗。
+      if (this.drag?.source === s) this.drag.source = { roof, lx: s.lx, balls: [] };
       for (const b of s.balls) {
         particles.powder(b.x, b.y, blade.dir * 75, -88, 215, 36, roof.depth, 2.4);
         for (let k = 0; k < 9; k++) {

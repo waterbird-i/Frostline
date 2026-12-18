@@ -80,17 +80,20 @@ test('分数缩放用实际帧缓冲大小裁剪，雪面三角带在两处台�
   assert.deepEqual(renderer.clipPixels({ x0: 0, y0: 0, x1: 1611, y1: 989 }), { x: 0, y: 0, w: 2014, h: 1236 });
   renderer.buildPiles([g]);
   const ranges = renderer.pileRanges;
+  // 左翼、右翼、Dock 顶三段各自断开，Dock 顶最后绘制以保证两侧雪檐对称覆盖。
   assert.equal(ranges.length, 6);
-  for (const [i, x] of [[2, bottom.x0], [4, bottom.x1]]) {
-    assert.equal(renderer.pileData[(ranges[i]-1)*7], x);
-    assert.equal(renderer.pileData[ranges[i]*7], x);
-    const left = (ranges[i] - 1) * 7, right = (ranges[i] + 1) * 7;
-    assert(Math.abs(Math.abs(renderer.pileData[left + 1] - renderer.pileData[right + 1]) - (72 - g.rim.radius)) < 1e-4);
-    assert.equal(renderer.pileData[(i === 2 ? right : left) + 4], 0);
-  }
+  const [lStart, lCount, rStart, rCount, tStart, tCount] = ranges;
+  assert.equal(renderer.pileData[(lStart + lCount - 1) * 7], bottom.x0);
+  assert.equal(renderer.pileData[rStart * 7], bottom.x1);
+  assert.equal(renderer.pileData[tStart * 7], bottom.x0);
+  assert.equal(renderer.pileData[(tStart + tCount - 1) * 7], bottom.x1);
+  // 无外伸雪檐时，Dock 顶两端在圆角切点处封口为零厚且基底精确落在圆角底端。
+  assert.equal(renderer.pileData[tStart * 7 + 4], 0);
+  assert.equal(renderer.pileData[(tStart + tCount - 1) * 7 + 4], 0);
+  assert(Math.abs(renderer.pileData[(lStart + lCount - 1) * 7 + 1] - renderer.pileData[(tStart + 1) * 7 + 1] - (72 - g.rim.radius)) < 1e-4);
 });
 
-test('不同尺寸和分数边界的两端均贴圆弧变薄，圆角外能承雪，实体内不反穿', () => {
+test('不同尺寸和分数边界的两端：薄雪贴圆弧变薄，实体内不反穿', () => {
   const { l, g, sync, play } = setup();
   for (const [x0, x1, height] of [[173.5, 889.2, 42], [301, 908, 72], [33, 1161, 142], [505, 530, 65]]) {
     const y0 = g.y - height;
@@ -104,8 +107,10 @@ test('不同尺寸和分数边界的两端均贴圆弧变薄，圆角外能承�
         const d = r * k / 20, x = edge - dir * d;
         const base = g.rim.base(x), thickness = g.rim.thickness(x, 18);
         assert(Math.abs((base - y0 - r) ** 2 + (r - d) ** 2 - r ** 2) < 1e-6);
-        assert(thickness >= previous && thickness <= d * 1.35 + 1e-6);
-        assert(g.rim.thickness(x, 190) <= d * 1.35 + 1e-6);
+        assert(thickness >= previous - 1e-6);
+        // 薄雪贴圆角柔和收边。
+        const thin = g.rim.thickness(x, 5);
+        assert(thin <= 5 + 1e-6 && (k > 0 || thin === 0));
         previous = thickness;
         if (!k) { assert.equal(thickness, 0); continue; }
         const sy = g.surfaceY(x);
@@ -388,9 +393,9 @@ test('手动派车覆盖薄雪和无雪的雪人，滚球、脚底和反向补�
   assert(!left.plow && !right.plow);
 });
 
-test('窄段跳过，切换 Dock 立即撤掉旧车，隐藏、侧置和无 Dock 仍是整段单车', () => {
+test('放不下最小车身的窄段跳过，切换 Dock 立即撤掉旧车，隐藏、侧置和无 Dock 仍是整段单车', () => {
   const { g, play, sync } = setup();
-  sync({ ...bottom, x0: 90, x1: 1090 });
+  sync({ ...bottom, x0: 25, x1: 1175 });
   g.h.fill(12);
   const dispatch = () => groundPlows(g, play, {}, true, 0);
   const cars = dispatch();
@@ -406,4 +411,313 @@ test('窄段跳过，切换 Dock 立即撤掉旧车，隐藏、侧置和无 Dock
     car.finish();
     assert.equal(g.plow, null);
   }
+});
+
+test('暴风雪中雪檐生长、同侧滑移与崩落守恒，停止后平稳收敛', () => {
+  const { g } = setup();
+  const [left, top, right] = g.spans;
+  const r = g.rim.radius;
+  const beforeTotal = () => snowMass(g, left) + snowMass(g, top) + snowMass(g, right)
+    + g.rim.sides.reduce((s, side) => s + side.chunks.reduce((a, c) => a + c.mass, 0), 0);
+
+  let added = 0;
+  let calved = [0, 0];
+  let maxOv = [0, 0];
+  let powderCalls = 0;
+  const onPowder = () => { powderCalls++; };
+
+  // 仅向 Dock 顶持续降雪，两翼的增量来自滑移和崩落。
+  for (let frame = 0; frame < 600; frame++) {
+    if (frame < 360) {
+      // 每帧给 Dock 顶均匀增雪，同时记录精确增雪质量
+      const pre = beforeTotal();
+      for (let i = top.first; i <= top.last; i++) {
+        g.h[i] = Math.min(g.maxH, g.h[i] + 0.35);
+      }
+      added += beforeTotal() - pre;
+    }
+    const prevOv = g.rim.sides.map(s => s.overhang);
+    g.relax(1 / 60, () => {}, { wind: 90, onPowder });
+    for (let j = 0; j < 2; j++) {
+      const s = g.rim.sides[j];
+      maxOv[j] = Math.max(maxOv[j], s.overhang);
+      if (s.overhang < prevOv[j] - 0.5) calved[j]++;
+    }
+    // 全程逐帧质量严格守恒
+    assert(Math.abs(beforeTotal() - added) < 0.05, `mass drift at frame ${frame}: ${beforeTotal()} vs ${added}`);
+  }
+
+  // 先形成雪檐，积雪衔接后收回。
+  assert(maxOv[0] > 1 && maxOv[1] > 1, `overhang too small: ${maxOv}`);
+  assert(g.rim.sides.every(s => s.overhang <= Math.min(11, r * 0.55) * 1.15));
+  // 暴风雪增厚期间两侧都触发了成块崩落、产生碎雪粉并真实落到同侧两翼
+  assert(calved[0] >= 1 && calved[1] >= 1, `expected calving on both sides: ${calved}`);
+  assert(powderCalls > 0);
+  assert(snowMass(g, left) > 40 && snowMass(g, right) > 40);
+  for (const side of g.rim.sides) {
+    assert.equal(side.overhang, 0);
+    const { edge, dir } = side;
+    const outer = g.surfaceY(edge + dir * 5), inner = g.surfaceY(edge - dir * 5);
+    assert.ok(outer > inner && outer - inner < 16);
+  }
+  // 停止降雪后，再模拟 300 帧静止观察：无新崩落、雪檐与边缘高度平滑收敛且无抖动
+  const snapOv = g.rim.sides.map(s => s.overhang);
+  let prevFrameOv = [...snapOv];
+  let prevEdgeH = [g.heightAt(g.dock.start + 6), g.heightAt(g.dock.end - 6)];
+  for (let frame = 0; frame < 300; frame++) {
+    g.relax(1 / 60, () => {}, { wind: 0 });
+    assert(g.rim.sides.every(s => s.chunks.length === 0));
+    const curEdgeH = [g.heightAt(g.dock.start + 6), g.heightAt(g.dock.end - 6)];
+    for (let j = 0; j < 2; j++) {
+      // 无回弹/闪烁抖动，单帧变化微乎其微
+      assert(Math.abs(g.rim.sides[j].overhang - prevFrameOv[j]) < 0.02);
+      assert(Math.abs(curEdgeH[j] - prevEdgeH[j]) < 0.05);
+      prevFrameOv[j] = g.rim.sides[j].overhang;
+      prevEdgeH[j] = curEdgeH[j];
+    }
+  }
+  for (let j = 0; j < 2; j++) assert(Math.abs(g.rim.sides[j].overhang - snapOv[j]) < 0.25);
+
+});
+
+test('未接触的雪檐能承接雪花，檐下穿透，外端封口且清雪后不悬空', () => {
+  const { l, g } = setup();
+  const top = g.spans[1], y0 = bottom.y0;
+  g.h.fill(26, top.first, top.last + 1);
+  for (let i = 0; i < 80; i++) g.relax(1 / 60);
+  const rightSide = g.rim.sides[1];
+  assert.ok(rightSide.overhang > 0.25);
+  const probeX = g.dock.end + rightSide.overhang * 0.5;
+  const hitTop = l.hit(probeX, y0 - 200, y0 + 50);
+  assert(hitTop && hitTop.roof === g && hitTop.lx < g.dock.end);
+  assert.equal(l.hit(probeX, g.rim.base(g.dock.end) + 2, g.rim.base(g.dock.end) + 10), null);
+
+  const renderer = Object.assign(Object.create(Renderer.prototype), {
+    W: 1200, H: 700, canvas: { width: 1200, height: 700 }, dpr: 1,
+    pileData: new Float32Array(8192), pileRanges: [],
+  });
+  renderer.buildPiles([g]);
+  const [, , , , tStart, tCount] = renderer.pileRanges;
+  assert(renderer.pileData[tStart * 7] < bottom.x0);
+  assert(renderer.pileData[(tStart + tCount - 1) * 7] > bottom.x1);
+  assert(renderer.pileData[tStart * 7 + 4] < 1e-4);
+  assert(renderer.pileData[(tStart + tCount - 1) * 7 + 4] < 1e-4);
+
+  g.h.fill(0);
+  g.relax(1 / 60);
+  assert(g.rim.sides.every(s => s.overhang === 0 && s.chunks.length === 0));
+});
+
+test('同层连续性：两翼高于或低于 Dock 顶面融合时合成单一连续三角带，接缝无叠层与明暗跳变', () => {
+  const { g } = setup();
+  const [left, top, right] = g.spans;
+  const renderer = Object.assign(Object.create(Renderer.prototype), {
+    W: 1200, H: 700, canvas: { width: 1200, height: 700 }, dpr: 1,
+    pileData: new Float32Array(8192), pileRanges: [],
+  });
+
+  // 1) 双侧融合：左翼(h=180)高于 Dock 顶(h=70 -> y=558)，右翼(h=95 -> y=605)低于 Dock 顶(y=558)但已没过 Dock 圆角
+  g.h.fill(180, left.first, left.last + 1);
+  g.h.fill(70, top.first, top.last + 1);
+  g.h.fill(95, right.first, right.last + 1);
+  g.peak = 180;
+  renderer.buildPiles([g]);
+  assert.equal(renderer.pileRanges.length, 2, '两侧均接触融合时应合并为单条连续 TRIANGLE_STRIP');
+  const [start, count] = renderer.pileRanges;
+  const cols = count / 2;
+  let prevX = -Infinity;
+  let prevTopY = null;
+  for (let k = 0; k < cols; k++) {
+    const o = (start + k * 2) * 7;
+    const x = renderer.pileData[o];
+    const topY = renderer.pileData[o + 1] + 2.6;
+    const th = renderer.pileData[o + 4];
+    const botY = renderer.pileData[o + 7 + 1] - 6;
+    // x 严格递增，零重叠 overdraw
+    assert(x > prevX, `non-monotonic x at col ${k}: ${x} <= ${prevX}`);
+    // 整条融合带统一使用屏底 botY = g.y，确保接缝处 t = d/h 与 v_anchor 零明暗跳变
+    assert(Math.abs(botY - g.y) < 1e-4, `botY discontinuity at x=${x}: ${botY}`);
+    assert(Math.abs(th - (g.y - topY)) < 1e-3);
+    // 接缝两侧顶面连续过渡，无深 V 断崖或 0 厚凹口
+    if (prevTopY !== null && (Math.abs(x - bottom.x0) < 25 || Math.abs(x - bottom.x1) < 25)) {
+      assert(Math.abs(topY - prevTopY) < 25, `steep seam discontinuity at x=${x}: ${prevTopY} -> ${topY}`);
+      assert(th > 50, `unexpected seam dip at x=${x}: th=${th}`);
+    }
+    prevX = x;
+    prevTopY = topY;
+  }
+
+  // 2) 单侧融合：左翼高(h=180)与 Dock 顶(h=50)融合，右翼低(h=25)保持分离不重叠
+  g.h.fill(180, left.first, left.last + 1);
+  g.h.fill(50, top.first, top.last + 1);
+  g.h.fill(25, right.first, right.last + 1);
+  g.peak = 180;
+  renderer.buildPiles([g]);
+  assert.equal(renderer.pileRanges.length, 4, '单侧融合应为 2 条三角带（右翼独立 + 左翼与 Dock 顶融合）');
+  const [, , mStart, mCount] = renderer.pileRanges;
+  assert.equal(renderer.pileData[mStart * 7], 0);
+  assert(renderer.pileData[(mStart + mCount - 1) * 7] >= bottom.x1);
+
+  // 3) Dock 顶清空(h=0)而两翼仍高(h=180)时：不融合、不在空 Dock 画雪，高出部分收成圆肩
+  g.h.fill(180, left.first, left.last + 1);
+  g.h.fill(0, top.first, top.last + 1);
+  g.h.fill(25, right.first, right.last + 1);
+  g.peak = 180;
+  renderer.buildPiles([g]);
+  assert.equal(renderer.pileRanges.length, 6);
+  const [lStart, lCount] = renderer.pileRanges;
+  const leftLastTopY = renderer.pileData[(lStart + lCount - 2) * 7 + 1] + 2.6;
+  const leftInnerTopY = renderer.pileData[(lStart + lCount - 16) * 7 + 1] + 2.6;
+  assert(leftLastTopY > leftInnerTopY + 30, `expected rounded shoulder beside empty Dock: edge=${leftLastTopY}, inner=${leftInnerTopY}`);
+});
+
+test('两翼与 Dock 顶双向清除滚好的单球，手动派车覆盖无雪车道且不波及邻道', () => {
+  for (const dir of [-1, 1]) for (const lane of [0, 1, 2]) {
+    const { g, play, p, l, stroke } = setup();
+    g.h.fill(12);
+    for (const x of [45, 460, 955]) {
+      stroke.reset();
+      for (let i = 0; i <= 50; i++) {
+        stroke.sample({ x: x + i * 2.5, y: g.baseY(x) - 5 }, 1 / 60, play, p);
+      }
+    }
+    stroke.reset();
+    g.h.fill(0);
+    play.step(1 / 60);
+    const cars = groundPlows(g, play, {}, true, 0);
+    assert.deepEqual(cars.map(c => c.span), g.spans);
+    for (const c of cars) c.finish();
+    const span = g.spans[lane];
+    const car = new Plow(g, { span, dir, scale: 1.3, speed: 400, delay: 0, fullPass: true });
+    const target = play.stacks[lane];
+    const others = play.stacks.filter(s => s !== target);
+    for (let step = 0; step < 120 && !car.done; step++) {
+      car.update(1 / 15, p, l, play);
+      play.step(1 / 15);
+    }
+    assert.ok(car.done);
+    assert.deepEqual(play.stacks, others);
+    assert.equal(play.target(target.balls[0]), null);
+  }
+});
+
+test('铲刃矩形同时覆盖分界两边的独立球时只清本车道', () => {
+  for (const lane of [0, 1, 2]) {
+    const { g, play, p, sync } = setup();
+    sync({ ...bottom, y0: 692 });
+    const positions = [bottom.x0 - 1, bottom.x0 + 1, bottom.x1 - 1, bottom.x1 + 1];
+    for (const lx of positions) {
+      const s = { roof: g, lx, balls: [{ r: 10, mass: 100 }] };
+      play.stacks.push(s);
+      play.place(s);
+    }
+    const span = g.spans[lane];
+    play.collide(g, { left: 290, right: 920, top: 665, bottom: 700, dir: 1, span }, p);
+    assert.deepEqual(play.stacks.map(s => s.lx), positions.filter(x => g.spanAt(x) !== span));
+  }
+});
+
+test('深雪沿两端分步滑到同侧，厚差收敛，雪量与空隙按真实支撑面计算', () => {
+  for (const dir of [-1, 1]) for (const fps of [15, 60, 120]) for (const low of [8, 85]) {
+    const { g } = setup();
+    const [left, top, right] = g.spans;
+    const wing = dir < 0 ? left : right;
+    const side = g.rim.sides[dir < 0 ? 0 : 1];
+    g.h.fill(150, top.first, top.last + 1);
+    g.h.fill(low, wing.first, wing.last + 1);
+    const topBefore = snowMass(g, top);
+    const before = topBefore + snowMass(g, wing);
+    const total = () => g.mass + g.rim.sides.flatMap(s => s.chunks).reduce((m, s) => m + s.mass, 0);
+    g.relax(1 / fps);
+    const firstStep = snowMass(g, top);
+    assert.ok(firstStep > 0 && firstStep < topBefore);
+    const initial = snowMass(g, wing);
+    for (let i = 0; i < fps * 5; i++) g.relax(1 / fps);
+    assert.ok(snowMass(g, wing) > initial + 1000 && snowMass(g, top) < firstStep);
+    assert.ok(Math.abs(before - total()) < 0.2);
+    const heights = [];
+    for (let k = -100; k <= 100; k += CELL) heights.push(g.surfaceY(side.edge + dir * k));
+    const step = Math.max(...heights.slice(1).map((v, i) => Math.abs(v - heights[i])));
+    assert.ok(step < 4, JSON.stringify({ dir, fps, low, step }));
+    assert.ok(heights[0] < heights.at(-1) - 50);
+  }
+});
+
+test('每趟按各自车道出发前的真实最高雪柱定高，远端、延迟、推雪和反向补铲互不干扰', () => {
+  const { g, l, p, play, sync } = setup();
+  sync(bottom, [{ id: 8, x: 120, y: 290, w: 420, h: 175, z: 0 }]);
+  g.h.fill(1);
+  const cars = groundPlows(g, play, {}, true, 0.2);
+  const win = l.list[0];
+  cars.push(new Plow(win, { dir: -1, delay: 0.2 }));
+  assert.equal(cars.length, 4);
+  for (const [j, car] of cars.entries()) {
+    const { roof, span } = car, height = [28, 212, 84, 36][j];
+    roof.h[car.dir > 0 ? span.last - 8 : span.first + 8] = height;
+    car.update(0.21, p, l, play);
+    assert.ok(Math.abs(car.s * 33.8 - height) < 1e-6);
+    roof.h[span.first + 4] = height * 2;
+    let driving = 0;
+    for (let n = 0; n < 900 && !car.done; n++) {
+      car.update(1 / 60, p, l, play);
+      if (car.state !== 'drive') continue;
+      driving++;
+      const front = car.dir > 0 ? car.bladeBounds().right : car.bladeBounds().left;
+      assert.ok(Math.abs(front - roof.x - car.frontLx) < 1e-5);
+      const bottom = car.world(45, PLOW.GROUND, {}).y;
+      const top = car.world(26.3, PLOW.exhaust.y, {}).y;
+      assert.ok(Math.abs(bottom - top - height) < 1e-5);
+      assert.equal(bottom, roof.baseY((span.start + span.end) / 2));
+    }
+    assert.ok(car.done && driving > 0);
+    roof.h.fill(0, span.first, span.last + 1);
+    car.checkAgain = true;
+    snowman(play, roof, (span.start + span.end) / 2);
+    const retry = car.retry(play);
+    assert.equal(retry.dir, -car.dir);
+    assert.ok(retry.s * 33.8 > 10 && retry.s * 33.8 <= 20);
+    for (let n = 0; n < 900 && !retry.done; n++) retry.update(1 / 60, p, l, play);
+    assert.ok(retry.done && !play.hasPlowTarget(roof, span));
+  }
+});
+
+test('窄路深雪车按实际宽度等比收进本段，两向铲刃都能扫到终点', () => {
+  for (const dir of [-1, 1]) {
+    const { g, sync, play, p, l } = setup();
+    sync({ ...bottom, x0: 414, x1: 504 });
+    const span = g.spans[1];
+    g.h.fill(350, span.first, span.last + 1);
+    const car = new Plow(g, { dir, span, delay: 0 });
+    const adjacent = snowman(play, g, span.end + 1);
+    snowman(play, g, dir > 0 ? span.end - 1 : span.start + 1);
+    for (let i = 0; i < 400 && !car.done; i++) {
+      car.update(1 / 30, p, l, play);
+      if (!car.active) continue;
+      const box = car.bodyBounds();
+      assert.ok(box.left >= span.start - 1e-6 && box.right <= span.end + 1e-6);
+      assert.ok(Math.abs(car.s * PLOW.W - 90) < 1e-6);
+    }
+    assert.ok(car.done);
+    assert.deepEqual(play.stacks, [adjacent]);
+    assert.ok(snowMass(g, span) < 0.1);
+  }
+});
+
+test('两翼达到落雪上限后仍可托住从顶面滑下的雪，下一帧同步与再落雪不吞掉坡脚', () => {
+  const { g, sync } = setup();
+  g.cap.fill(1);
+  g.h.fill(g.maxH);
+  const before = snowMass(g, { first: 0, last: g.n - 1 });
+  for (let frame = 0; frame < 300; frame++) {
+    sync(bottom);
+    g.relax(1 / 60);
+  }
+  for (const { edge, dir } of g.rim.sides) {
+    const x = edge + dir * 8, height = g.heightAt(x);
+    assert.ok(height > g.maxH + 16);
+    assert.ok(Math.abs(g.surfaceY(x) - g.surfaceY(edge - dir * 8)) < 15);
+    g.deposit(x, 5, 4);
+    assert.ok(g.heightAt(x) >= height);
+  }
+  assert.ok(Math.abs(g.mass - before) < 0.1);
 });

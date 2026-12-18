@@ -672,3 +672,30 @@ test('深雪离开再落下 · 雪面上方移动不再取雪，换三处仍可�
   assert.equal(play.stacks.length, 3);
   assert.equal(p.n, 0);
 });
+
+test('快扫按笔浅削，深浅、指针高度、采样率与折返重叠不改变取雪上限', () => {
+  for (const h of [12, 65, 145]) for (const fps of [15, 60, 120]) for (const depth of [1, h - 1]) {
+    const { play, stroke, roof, p, mass, verify } = rink();
+    roof.h.fill(h);
+    const before = mass();
+    const pass = dir => {
+      for (let i = dir > 0 ? 0 : 1; i <= fps; i++) {
+        const x = dir > 0 ? 200 + i * 750 / fps : 950 - i * 750 / fps;
+        stroke.sample({ x, y: roof.y - h + depth }, 1 / fps, play, p);
+      }
+    };
+    pass(1);
+    const cut = h - Math.min(...roof.h);
+    assert.ok(cut >= 4 && cut <= 8, JSON.stringify({ h, fps, depth, cut }));
+    assert.ok(roof.h.slice(90, 370).every(y => Math.abs(h - y - cut) < 0.1));
+    assert.ok(roof.h[78] < h && roof.h[78] > h - cut);
+    const airborne = p.mass.slice(0, p.n).reduce((sum, m) => sum + m, 0);
+    assert.ok(airborne > 0 && airborne <= before - mass());
+    pass(-1);
+    assert.equal(h - Math.min(...roof.h), cut);
+    stroke.reset();
+    pass(1);
+    assert.ok(Math.abs(h - Math.min(...roof.h) - 2 * cut) < 0.1);
+    verify(before);
+  }
+});

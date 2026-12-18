@@ -2,6 +2,7 @@ import { CELL } from './roofs.js';
 
 const DEAD = 18, SWEEP = 380, EXIT_SWEEP = 310;
 const STRIDE = CELL;
+const SKIM_DEPTH = 6, BRUSH_RADIUS = 15;
 const START = 22;
 const WINDOW = 0.1, MAX_SAMPLES = 32;
 const IDLE = 1 / DEAD;
@@ -59,6 +60,7 @@ export class Stroke {
 
   stop() {
     this.run = null;
+    this.brush = null;
     this.carry = 0;
   }
 
@@ -169,7 +171,30 @@ export class Stroke {
     this.starting = false;
   }
 
-  paint({ prev, cur, dt, length }, fast, scene, particles) {
+  skim(roof, lx, y, scene) {
+    this.brush ??= new Map();
+    let columns = this.brush.get(roof);
+    if (!columns) this.brush.set(roof, columns = new Map());
+    const span = roof.spanAt(lx);
+    const first = Math.max(span.first, Math.ceil((lx - BRUSH_RADIUS) / CELL));
+    const last = Math.min(span.last, Math.floor((lx + BRUSH_RADIUS) / CELL));
+    let mass = 0;
+    for (let i = first; i <= last; i++) {
+      const x = roof.colX(i);
+      const t = Math.min(1, (BRUSH_RADIUS - Math.abs(x - lx)) / (BRUSH_RADIUS - CELL));
+      const depth = SKIM_DEPTH * t * t * (3 - 2 * t);
+      const column = columns.get(i);
+      if (depth <= (column?.depth ?? 0) || !scene.snowVisible(roof, x, y)) continue;
+      // 一笔只取笔刷覆盖最深的那一层。沉降或折返不会刷新已取过的额度。
+      const start = column?.start ?? roof.h[i];
+      const cut = Math.min(depth - (column?.depth ?? 0), roof.h[i] - start + depth);
+      if (cut > 0) mass += roof.scoop(x, x, 1, cut * CELL);
+      columns.set(i, { start, depth });
+    }
+    return mass;
+  }
+
+  paint({ prev, cur, length }, fast, scene, particles) {
     const dx = cur.x - prev.x, dy = cur.y - prev.y;
     const speed = Math.hypot(cur.vx, cur.vy);
     const horizontal = Math.abs(dx) >= 1.6 * Math.abs(dy);
@@ -190,11 +215,12 @@ export class Stroke {
       const lx = x - roof.x;
       if (fast) {
         const sy = roof.surfaceY(lx);
-        const frac = Math.min(0.75, Math.max(0.045, (Math.max(speed, length / dt) - EXIT_SWEEP) / 1550));
-        const m = roof.scoop(lx - 6, lx + 6, frac, Infinity, u => scene.snowVisible(roof, u, y));
+        const m = this.skim(roof, lx, y, scene);
         if (m > 0.3) {
-          particles.clump(x, sy - 2, cur.vx * 0.55, cur.vy * 0.4 - 140, m, 0);
-          particles.powder(x, sy - 2, cur.vx * 0.3, -60, 90, 3, 0);
+          // 大部分化为不回填的雪粉，小团沿手势低抛，避免整笔雪都堆到末端。
+          const vx = Math.max(-165, Math.min(165, cur.vx * 0.2));
+          particles.clump(x, sy - 2, vx, -105, m * 0.25, 0);
+          particles.powder(x, sy - 2, vx * 0.7, -55, 65, 1, 0);
         }
         continue;
       }

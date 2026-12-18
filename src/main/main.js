@@ -448,7 +448,8 @@ function registerIpc() {
       return;
     }
     const name = companionName();
-    const notices = { empty: '底部的雪还不够，试试「来场暴风雪」', busy: name + ' 正在扔雪球', ready: '看屏幕底部，' + name + ' 要出手了！' };
+    const notices = { empty: '底部的雪还不够，试试「来场暴风雪」', busy: name + ' 正在扔雪球',
+      perched: '把 dodo 拖回地面或 Dock 上，就能取雪了', ready: '看屏幕底部，' + name + ' 要出手了！' };
     if (Object.hasOwn(notices, result)) send(panel, 'panel:notice', notices[result]);
   });
   ipcMain.handle('overlay:hello', (e) => {

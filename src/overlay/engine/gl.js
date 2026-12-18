@@ -92,8 +92,10 @@ void main() {
   float h = v_h;
   float d = v_d;
   float present = smoothstep(0.05, 0.9, h);
-  float top = smoothstep(-u_px * 0.9, u_px * 0.9, d);
-  float inside = 1.0 - smoothstep(h - u_px * 0.6, h + u_px * 0.6, d);
+  float aaTop = max(u_px * 0.9, fwidth(d) * 0.75);
+  float aaBot = max(u_px * 0.6, fwidth(d - h) * 0.75);
+  float top = smoothstep(-aaTop, aaTop, d);
+  float inside = 1.0 - smoothstep(h - aaBot, h + aaBot, d);
   float snowA = top * inside * present;
 
   // body shading: bright crust on top, cool blue-grey toward the ledge

@@ -330,3 +330,102 @@ test('按住后离开本屏恢复原位，迟到的松手不会触发合成', ()
   assert.equal(b.balls.length, 2);
   assert.equal(c.balls.length, 1);
 });
+
+test('两向铲刃跨帧扫过地面和窗沿的三颗独立球，球不平移，热区同步消失', () => {
+  for (const index of [undefined, 0]) for (const dir of [-1, 1]) {
+    const { play, p, ledges, r, stroke } = trio(index);
+    stroke.reset();
+    r.h.fill(0);
+    play.step(1 / 60);
+    const balls = play.stacks.map(s => s.balls[0]);
+    const xs = balls.map(b => b.x);
+    assert.ok(play.target(balls[1]));
+    const car = new Plow(r, { dir, scale: 1, speed: 9000, delay: 0, fullPass: true });
+    car.update(0.1, p, ledges, play);
+    car.update(0.6, p, ledges, play);
+    assert.equal(play.stacks.length, 3);
+    car.speed = 9000;
+    car.frontLx = balls[1].x - r.x - dir * 275;
+    car.endLx = car.frontLx + dir * 550;
+    car.update(1 / 15, p, ledges, play);
+    assert.equal(car.state, 'dump');
+    assert.deepEqual(balls.map(b => b.x), xs);
+    assert.equal(play.stacks.length, 0);
+    assert.equal(play.hover, null);
+    assert.equal(play.target(balls[1]), null);
+    assert.equal(play.begin(balls[1].id, balls[1]), false);
+    assert.ok(p.counts[T.CLUMP] >= 27);
+    assert.ok(p.counts[T.POWDER] >= 108);
+  }
+});
+
+test('单球铲刃相切即碎，近失、异平面、正在滚动或空中越过不碎', () => {
+  const { g, play, p, ledges, trace, stroke } = setup([window1]);
+  g.h.fill(14);
+  trace(300, 470, 535);
+  const s = play.stacks[0], b = s.balls[0];
+  const sweep = { left: 390, right: 550, top: 470, bottom: 540, dir: -1 };
+  play.collide(g, sweep, p);
+  assert.equal(play.stacks.length, 1);
+  stroke.reset();
+  play.step(1 / 60);
+  play.collide(ledges.list[0], sweep, p);
+  play.collide(g, { ...sweep, right: b.x - b.r - 0.01 }, p);
+  play.collide(g, { ...sweep, bottom: b.y - b.r - 0.01 }, p);
+  play.collide(g, { ...sweep, right: b.x - b.r * 0.8, bottom: b.y - b.r * 0.8 }, p);
+  assert.equal(play.stacks.length, 1);
+  assert.ok(play.kick(s, s.lx, 5));
+  play.step(0.1, p);
+  play.collide(g, sweep, p);
+  assert.equal(play.stacks.length, 1);
+  for (let i = 0; i < 100; i++) play.step(1 / 60, p);
+  assert.ok(!s.fall);
+  play.collide(g, { ...sweep, right: b.x - b.r }, p);
+  assert.equal(play.stacks.length, 0);
+});
+
+test('保留两层堆和手中的球，铲掉吸附目标后取消拖动不复活已碎的球', () => {
+  const s = trio(), { play, p, g } = s;
+  const [a, b, c] = play.stacks;
+  play.step(1 / 60);
+  stackOne(s, a, b);
+  const blade = { left: 100, right: 800, top: 400, bottom: 540, dir: 1 };
+  play.collide(g, { ...blade, right: 550 }, p);
+  assert.equal(b.balls.length, 2);
+  const top = b.balls[1], dest = c.balls[0];
+  assert.ok(play.begin(top.id, { x: top.x, y: top.y }));
+  play.move({ x: dest.x, y: dest.y - dest.r - top.r });
+  assert.equal(play.drag.snap.s, c);
+  play.collide(g, blade, p);
+  assert.equal(play.drag.ball, top);
+  assert.ok(!play.drag.snap);
+  assert.equal(play.stacks.length, 0);
+  play.cancel();
+  assert.deepEqual(play.stacks.map(t => t.balls), [[top]]);
+});
+
+test('拖起再松手的球只在落地后参与清雪，重复扫过不再散雪', () => {
+  const { g, play, trace, p } = setup();
+  g.h.fill(12);
+  trace(120, 285, 535);
+  play.step(1 / 60);
+  const b = play.stacks[0].balls[0];
+  const blade = { left: 240, right: 530, top: 480, bottom: 540, dir: 1 };
+  assert.ok(play.begin(b.id, { x: b.x, y: b.y }));
+  play.collide(g, blade, p);
+  assert.equal(play.drag.ball, b);
+  play.release({ x: 460, y: 485 }, p);
+  play.step(1 / 60);
+  assert.ok(play.stacks[0].fall);
+  assert.ok(!play.hasPlowTarget(g));
+  play.collide(g, blade, p);
+  assert.equal(play.stacks.length, 1);
+  for (let i = 0; i < 30; i++) play.step(1 / 60);
+  assert.ok(play.hasPlowTarget(g));
+  play.collide(g, blade, p);
+  assert.equal(play.stacks.length, 0);
+  const total = p.n;
+  assert.ok(total > 0);
+  play.collide(g, blade, p);
+  assert.equal(p.n, total);
+});

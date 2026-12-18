@@ -45,7 +45,7 @@ function dodge(d, a, dt, particles) {
     if (eta > 0.31) return true;
     a.start = crustY(g, d.lx);
     a.rise = Math.max(1, 0.31 * car.speed + extra);
-    a.peak = Math.min(a.start - 54, g.baseY(d.lx) - 43 * car.s - 10);
+    a.peak = Math.min(a.start - 54, g.baseY(d.lx) - car.height - 10);
     dust(particles, d.x, a.start, 10);
   }
   if (!gone && a.descent == null) {

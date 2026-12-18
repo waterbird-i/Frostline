@@ -7,7 +7,17 @@ const REAR = 3;                 // design-space x of the rear bumper
 const LEN = PLOW.BLADE_FRONT - REAR;
 const CX = 32, CY = PLOW.GROUND;   // pivot (ground contact, middle of the truck)
 
-const easeOutBack = (t) => { const c1 = 1.9, c3 = c1 + 1; return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2); };
+// 轮底到车顶最高实色像素（排气筒顶），不含贴图留白、灯晕和烟雾。
+const BODY_HEIGHT = PLOW.GROUND - PLOW.exhaust.y;
+const MIN_HEIGHT = 16;
+
+function routeScale(roof, span) {
+  let peak = 0;
+  for (let i = span.first; i <= span.last; i++) peak = Math.max(peak, roof.h[i]);
+  // 只在等比车身比整段还宽时受限，保留轮距、铲刃和车高的原始比例。
+  return Math.min((span.end - span.start) / PLOW.W, Math.max(MIN_HEIGHT, peak) / BODY_HEIGHT);
+}
+
 const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
 
 export function groundPlows(g, play, dodo, manual, delay) {
@@ -16,23 +26,15 @@ export function groundPlows(g, play, dodo, manual, delay) {
     if (span.plow) continue;
     const { start, end, first, last } = span;
     const width = end - start;
-    const maxScale = g.dock ? Math.min(3.4, (width - 40) / 80) : 3.4;
-    if (width <= 0 || maxScale < 1.3) continue;
-    const man = play.hasMan(g, span);
-    let mass = g.mass, peak = g.peak || 0;
-    if (g.dock) {
-      mass = peak = 0;
-      for (let i = first; i <= last; i++) {
-        mass += g.h[i] * CELL;
-        peak = Math.max(peak, g.h[i]);
-      }
-    }
-    if (manual && g.dock && !man && !mass) continue;
+    if (width < MIN_HEIGHT * PLOW.W / BODY_HEIGHT) continue;
+    const target = play.hasPlowTarget(g, span);
+    let mass = 0;
+    for (let i = first; i <= last; i++) mass += g.h[i] * CELL;
+    if (manual && g.dock && !target && !mass) continue;
     if (!manual && mass <= 400 * width / g.w) continue;
-    const scale = Math.min(maxScale, Math.max(1.3, peak / 17));
     // 已经离地时给落点留出避让时间，避免新车正好从脚下弹出。
     const lx = dodo.jump?.to ?? dodo.lx;
-    const local = dodo.visible && dodo.character === 'dodo' && g.spanAt(lx) === span;
+    const local = dodo.visible && !dodo.events?.perch && dodo.character === 'dodo' && g.spanAt(lx) === span;
     // Dock 顶从离伙伴较远的一端出现；两翼可以从屏幕外驶入。
     let dir = Math.random() < 0.5 ? 1 : -1;
     if (g.dock && local) {
@@ -40,9 +42,8 @@ export function groundPlows(g, play, dodo, manual, delay) {
       else dir = start === 0 ? 1 : -1;
     }
     const distance = dir > 0 ? lx - start : end - lx;
-    const near = local && distance < 65 * scale + 80;
-    cars.push(new Plow(g, { span, dir, scale, delay: man ? 0.15 : delay, speed: 170 + 45 * scale,
-      fullPass: man || near, leadIn: near ? Math.max(0, 145 - distance) : 0 }));
+    cars.push(new Plow(g, { span, dir, delay: target ? 0.15 : delay,
+      fullPass: true, leadIn: local ? Math.max(0, 145 - distance) : 0 }));
   }
   return cars;
 }
@@ -53,7 +54,8 @@ export class Plow {
     this.roof = roof;
     this.span = span;
     this.dir = dir;
-    this.s = scale;
+    this.autoSize = scale == null;
+    this.leadIn = leadIn;
     this.delay = delay;
     this.state = 'wait';
     this.t = 0;
@@ -70,16 +72,23 @@ export class Plow {
     this.abort = false;
     this.seed = Math.random() * 100;
     this.load = 0;
-    this.tilt = 0;
-    const margin = Math.max(3, roof.radius * 0.6);
     this.startLx = dir > 0 ? span.start : span.end;
-    this.endLx = (dir > 0 ? span.end : span.start) - dir * (roof.dock ? 0.5 * scale : 0.5);
-    this.fromStep = span.onDock || (this.startLx > 0 && this.startLx < roof.w);
+    this.fromStep = span.onDock || (this.startLx > 0 && this.startLx < roof.w) ||
+      (this.autoSize && roof.kind === 'window');
     this.intoStep = !!roof.dock && !span.onDock && !this.fromStep;
+    this.prepare(scale ?? routeScale(roof, span), fullPass);
+    span.plow = this;
+  }
+
+  prepare(scale, fullPass) {
+    const { dir, roof, span, leadIn } = this;
+    this.s = scale;
+    if (this.autoSize) this.vmax = (roof.kind === 'ground' ? 170 : 120) + 45 * scale;
+    const margin = Math.max(3, roof.radius * 0.6);
+    this.endLx = (dir > 0 ? span.end : span.start) - dir * 0.5 * scale;
     this.frontLx = this.startLx + dir * (fullPass ? -leadIn : margin + LEN * scale);
     this.rearLx = this.frontLx - dir * LEN * scale;
     if (this.fromStep) this.frontLx = this.rearLx = this.startLx;
-    span.plow = this;
   }
 
   finish() {
@@ -90,13 +99,15 @@ export class Plow {
   }
 
   retry(play) {
-    if (!this.checkAgain || this.abort || this.span.plow || !play.hasMan(this.roof, this.span)) return null;
-    return new Plow(this.roof, { span: this.span, dir: -this.dir, scale: this.s, delay: 0.15, speed: this.vmax, fullPass: true });
+    if (!this.checkAgain || this.abort || this.span.plow || !play.hasPlowTarget(this.roof, this.span)) return null;
+    return new Plow(this.roof, { span: this.span, dir: -this.dir, delay: 0.15, fullPass: true });
   }
 
+  get height() { return BODY_HEIGHT * this.s; }
   get bladeH() { return (PLOW.GROUND - PLOW.BLADE_TOP) * this.s; }
   get heapCap() { return this.bladeH * 1.12; }
-  get heapReach() { return Math.max(12, this.heapCap * 2.4); }
+  // 只处理铲刃前确实用于堆雪的四列和边界列。
+  get heapReach() { return 5 * CELL; }
   get sweeping() { return this.state === 'drive' || (this.fromStep && this.state === 'enter'); }
 
   /** design-space point → world (DIP, display-local) */
@@ -106,13 +117,13 @@ export class Plow {
     const entering = this.fromStep && this.state === 'enter';
     let anchorLx = this.frontLx - this.dir * (PLOW.BLADE_FRONT - CX) * (entering ? s : this.s);
     if (r.dock) {
-      // 俯仰和弹出动画也要留在台阶内，屏幕外侧仍可正常驶入。
-      const half = (CX * Math.cos(this.tilt) + PLOW.H / 2 * Math.abs(Math.sin(this.tilt))) * s;
+      // 弹出动画也留在台阶内，屏幕外侧仍可正常驶入。
+      const half = CX * s;
       if (this.span.start > 0) anchorLx = Math.max(anchorLx, this.span.start + half);
       if (this.span.end < r.w) anchorLx = Math.min(anchorLx, this.span.end - half);
     }
     const ax = r.x + anchorLx;
-    const ay = r.dock ? r.baseY(this.span.start) : r.baseY(anchorLx) - this.hop;
+    const ay = r.dock ? r.baseY(this.span.start) : r.y - this.hop;
     out.x = ax + (dx - CX) * s * this.dir;
     out.y = ay + (dy - CY) * s;
     return out;
@@ -129,12 +140,6 @@ export class Plow {
     }
   }
 
-  get bob() {
-    const moving = this.state === 'drive' ? Math.min(1, this.speed / 60) : 0.3;
-    return (Math.sin(this.time * 17 + this.seed) * 0.28 + Math.sin(this.time * 29 + this.seed * 2) * 0.14) * this.s * moving
-      + (this.load > 30 ? Math.sin(this.time * 83 + this.seed) * 0.175 * this.s : 0);
-  }
-
   bladeBounds() {
     return this.bounds(56.6, PLOW.BLADE_FRONT, PLOW.BLADE_TOP, PLOW.GROUND);
   }
@@ -145,24 +150,13 @@ export class Plow {
   }
 
   bounds(x0, x1, y0, y1) {
-    const center = this.world(CX, PLOW.H / 2, {});
-    const sin = Math.sin(this.tilt), cos = Math.cos(this.tilt), scale = this.s * this.pop;
-    const bob = this.bob;
-    let left = Infinity, right = -Infinity, top = Infinity, bottom = -Infinity;
-    // 与车身贴图同一中心、镜像、俯仰和颠簸。56.6 是铲背，不含车身。
-    for (const x of [x0, x1]) for (const y of [y0, y1]) {
-      const dx = (x - CX) * scale * this.dir, dy = (y - PLOW.H / 2) * scale;
-      const px = center.x + dx * cos - dy * sin;
-      const py = center.y + bob + dx * sin + dy * cos;
-      left = Math.min(left, px); right = Math.max(right, px);
-      top = Math.min(top, py); bottom = Math.max(bottom, py);
-    }
-    return { left, right, top, bottom };
+    const a = this.world(x0, y0, {}), b = this.world(x1, y1, {});
+    return { left: Math.min(a.x, b.x), right: Math.max(a.x, b.x), top: a.y, bottom: b.y };
   }
 
   update(dt, P, ledges, play) {
     if (this.done) return;
-    const before = play && !this.abort && this.sweeping && play.hasMan(this.roof, this.span) ? this.bladeBounds() : null;
+    const before = play && !this.abort && this.sweeping && play.hasPlowTarget(this.roof, this.span) ? this.bladeBounds() : null;
     this.integrate(dt, P, ledges);
     // 到达终点这一帧已经切换至 dump，必须按移动前的状态判断。
     if (before) {
@@ -181,6 +175,8 @@ export class Plow {
       case 'wait':
         this.t += dt;
         if (this.t >= this.delay) {
+          // 排队期间仍可能积雪。起步前取最后一次快照，本趟不再读取推起来的雪堆。
+          if (this.autoSize) this.prepare(routeScale(this.roof, this.span), true);
           this.state = 'enter'; this.t = 0; this.active = true;
           this.pop = this.fromStep ? 0 : 0.01;
           this.burst(P, false);
@@ -192,10 +188,11 @@ export class Plow {
         if (this.fromStep) {
           // 台阶内侧没有驶入空间。车尾固定在边缘，铲刃随车身展开，扫过出生点。
           this.pop = k;
-          this.speed = Math.min(this.vmax, PLOW.BLADE_FRONT * this.s / 0.55);
+          this.speed = PLOW.BLADE_FRONT * this.s / 0.55;
+          this.wheelRot = CX * k / PLOW.WHEEL_R;
           this.advance(this.startLx + this.dir * PLOW.BLADE_FRONT * this.s * k, P, ledges, dt);
-        } else this.pop = Math.max(0.01, easeOutBack(k));
-        this.hop = Math.sin(k * Math.PI) * 6 * this.s;
+        } else this.pop = Math.max(0.01, 1 - (1 - k) ** 3);
+        this.hop = this.fromStep ? 0 : Math.sin(k * Math.PI) * 6 * this.s;
         this.exhaust(dt, P, 2.2);
         if (k >= 1) { this.state = 'drive'; this.t = 0; this.pop = 1; this.hop = 0; }
         return;
@@ -203,25 +200,22 @@ export class Plow {
       case 'drive': {
         this.t += dt;
         const target = this.vmax / (1 + this.load / (900 * this.s * this.s));
-        const prev = this.speed;
         this.speed += (target - this.speed) * (1 - Math.exp(-dt * 2.6));
-        this.tilt += ((this.speed - prev) / Math.max(dt, 1e-3) * -0.00035 * this.dir - this.tilt) * (1 - Math.exp(-dt * 8));
         let nf = this.frontLx + this.dir * this.speed * dt;
         const reached = this.dir > 0 ? nf >= this.endLx : nf <= this.endLx;
         if (reached) nf = this.endLx;
+        this.wheelRot += Math.abs(nf - this.frontLx) / (PLOW.WHEEL_R * this.s);
         this.advance(nf, P, ledges, dt);
-        this.wheelRot += (this.speed * dt) / (PLOW.WHEEL_R * this.s);
         this.exhaust(dt, P, 1);
         if (reached) { this.state = 'dump'; this.t = 0; }
         return;
       }
       case 'dump': {
         this.t += dt;
-        // nudge forward and back, shoving whatever is left over the edge
+        // 卸雪时轮底仍贴着支撑面。
         this.speed *= Math.exp(-dt * 6);
         this.advance(this.endLx, P, ledges, dt, true);
-        this.tilt *= Math.exp(-dt * 6);
-        this.hop = Math.max(0, Math.sin(this.t * 14) * 1.2 * this.s);
+        this.hop = 0;
         this.exhaust(dt, P, 1.6);
         if (this.t > 0.85 || (this.load < 2 && this.t > 0.35)) { this.state = 'exit'; this.t = 0; }
         return;
@@ -231,7 +225,7 @@ export class Plow {
         this.t += dt;
         const k = clamp01(this.t / 0.38);
         this.hop = Math.sin(Math.min(1, k * 1.4) * Math.PI) * 9 * this.s;
-        this.pop = Math.max(0, 1 - k * k * k) * (1 + 0.15 * Math.sin(k * Math.PI));
+        this.pop = Math.max(0, 1 - k * k * k);
         if (k >= 1) this.finish();
         return;
       }
@@ -268,12 +262,13 @@ export class Plow {
     const { start, end, first, last } = this.span;
     const dir = this.dir;
     const s = this.s;
+    const previous = this.frontLx;
     this.frontLx = nf;
     this.rearLx = nf - dir * LEN * s * (this.state === 'enter' ? this.pop : 1);
     const z = r.kind === 'ground' ? 0 : r.depth;
 
     // 1) scoop everything under the truck
-    let lo = Math.min(this.rearLx, nf), hi = Math.max(this.rearLx, nf);
+    const lo = Math.min(previous, this.rearLx, nf), hi = Math.max(previous, this.rearLx, nf);
     let i0 = Math.max(first, Math.floor(lo / CELL)), i1 = Math.min(last, Math.ceil(hi / CELL));
     let m = 0;
     for (let i = i0; i <= i1; i++) { m += h[i] * CELL; h[i] = 0; }
@@ -349,17 +344,16 @@ export class Plow {
     const s = this.s * this.pop;
     const dir = this.dir;
     const p = { x: 0, y: 0 };
-    const bob = this.bob;
 
     // contact shadow
     this.world(33, PLOW.GROUND + 0.4, p);
     nb.push(p.x, p.y, 70 * s, 7 * s, 0, z, reg.shadow, 0, 0, 0, 0.30);
     // headlight beam (under the body so the blade sits on top of it)
     this.world(PLOW.headlight.x + 15, PLOW.headlight.y + 1.5, p);
-    ab.push(p.x, p.y + bob, 32 * s * dir, 15 * s, 0, z, reg.beam, 1, 0.97, 0.86, 0.20);
+    ab.push(p.x, p.y, 32 * s * dir, 15 * s, 0, z, reg.beam, 1, 0.97, 0.86, 0.20);
     // body
     this.world(CX, PLOW.H / 2, p);
-    nb.push(p.x, p.y + bob, PLOW.W * s * dir, PLOW.H * s, this.tilt, z, reg.plow, 1, 1, 1, 1);
+    nb.push(p.x, p.y, PLOW.W * s * dir, PLOW.H * s, 0, z, reg.plow, 1, 1, 1, 1);
     // wheels
     for (const w of PLOW.wheels) {
       this.world(w.x, w.y, p);
@@ -369,10 +363,10 @@ export class Plow {
     const ph = this.time * 7.5 + this.seed;
     const flash = Math.pow(Math.max(0, Math.sin(ph)), 6) + 0.6 * Math.pow(Math.max(0, Math.sin(ph + 2.2)), 10);
     this.world(PLOW.beacon.x, PLOW.beacon.y, p);
-    ab.push(p.x, p.y + bob, 9 * s, 9 * s, 0, z, reg.glow, 1, 0.72, 0.2, 0.55 + 0.45 * flash);
-    ab.push(p.x, p.y + bob, 40 * s, 40 * s, 0, z, reg.glow, 1, 0.62, 0.12, 0.45 * flash);
+    ab.push(p.x, p.y, 9 * s, 9 * s, 0, z, reg.glow, 1, 0.72, 0.2, 0.55 + 0.45 * flash);
+    ab.push(p.x, p.y, 40 * s, 40 * s, 0, z, reg.glow, 1, 0.62, 0.12, 0.45 * flash);
     // headlight bulb
     this.world(PLOW.headlight.x, PLOW.headlight.y, p);
-    ab.push(p.x, p.y + bob, 8 * s, 8 * s, 0, z, reg.glow, 1, 0.95, 0.75, 0.7);
+    ab.push(p.x, p.y, 8 * s, 8 * s, 0, z, reg.glow, 1, 0.95, 0.75, 0.7);
   }
 }
