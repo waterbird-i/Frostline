@@ -170,39 +170,229 @@ export class Renderer {
   buildPiles(roofs) {
     this.pileRanges.length = 0;
     let total = 0;
-    for (const r of roofs) if (r.peak > 0.05 || r.spans.some(span => span.plow)) total += r.n * 2;
+    for (const r of roofs) if (r.peak > 0.05 || r.spans.some(span => span.plow)) total += (r.n + 24) * 2;
     if (total * PILE_FLOATS > this.pileData.length) this.pileData = new Float32Array(total * PILE_FLOATS * 1.5 | 0);
     const d = this.pileData;
     let o = 0, v = 0;
+    const emit = (x, topY, botY, ov, slope, lx, z) => {
+      const th = Math.max(0, botY - topY) + ov;
+      d[o++] = x; d[o++] = topY - FEATHER; d[o++] = z;
+      d[o++] = -FEATHER; d[o++] = th; d[o++] = slope; d[o++] = lx;
+      d[o++] = x; d[o++] = botY + ov + SHADOW; d[o++] = z;
+      d[o++] = th + SHADOW; d[o++] = th; d[o++] = slope; d[o++] = lx;
+      v += 2;
+    };
+    const fillSlopes = (startV, endV) => {
+      const cols = (endV - startV) >> 1;
+      if (cols < 2) return;
+      for (let k = 0; k < cols; k++) {
+        const k0 = Math.max(0, k - 1), k1 = Math.min(cols - 1, k + 1);
+        const o0 = (startV + k0 * 2) * PILE_FLOATS;
+        const o1 = (startV + k1 * 2) * PILE_FLOATS;
+        const dx = Math.max(0.5, d[o1] - d[o0]);
+        // topY 越小表示雪面越高，斜率与原有 (hr - hl) / (2 * CELL) 同号。
+        const slope = (d[o0 + 1] - d[o1 + 1]) / dx;
+        const ok = (startV + k * 2) * PILE_FLOATS;
+        d[ok + 5] = slope;
+        d[ok + PILE_FLOATS + 5] = slope;
+      }
+    };
     for (const r of roofs) {
       if (!(r.peak > 0.05)) continue;
-      let start = v;
       const h = r.h, n = r.n, lumps = r.lumps, drop = r.drop, drips = r.drips;
       const z = r.depth;
       const isWin = r.kind === 'window';
       const endFade = r.radius + 7;
       const W = this.W;
       // skip columns that are off-screen (windows straddling a display edge)
-      let i0 = Math.max(0, Math.floor((-r.x - 4) / CELL)), i1 = Math.min(n - 1, Math.ceil((W - r.x + 4) / CELL));
+      const i0 = Math.max(0, Math.floor((-r.x - 4) / CELL)), i1 = Math.min(n - 1, Math.ceil((W - r.x + 4) / CELL));
       if (i1 <= i0) continue;
-      for (let i = i0; i <= i1; i++) {
-        let lx = r.colX(i);
-        if (r.dock && i > i0 && drop[i] !== drop[i - 1]) {
-          this.pileRanges.push(start, v - start);
-          start = v;
-        }
-        // 两侧在同一横坐标各自封口，圆角端点的雪厚恰好为零。
-        if (r.dock) {
-          const span = r.spanAt(lx);
+
+      if (r.dock && r.rim && r.spans.length === 3) {
+        const rim = r.rim;
+        const [leftSpan, topSpan, rightSpan] = r.spans;
+        const y0 = r.y + r.dock.drop;
+        const rad = rim.radius;
+        const smooth = (a, b, x) => {
+          const u = Math.max(0, Math.min(1, (x - a) / (b - a)));
+          return u * u * (3 - 2 * u);
+        };
+        const leftH = topSpan.first <= topSpan.last ? crustHeight(h[topSpan.first], lumps[topSpan.first]) : 0;
+        const rightH = topSpan.first <= topSpan.last ? crustHeight(h[topSpan.last], lumps[topSpan.last]) : 0;
+        const hasLeft = leftSpan.last >= leftSpan.first && leftSpan.end - leftSpan.start >= 2;
+        const hasRight = rightSpan.last >= rightSpan.first && rightSpan.end - rightSpan.start >= 2;
+        const leftWingH = hasLeft ? crustHeight(h[leftSpan.last], lumps[leftSpan.last]) : 0;
+        const rightWingH = hasRight ? crustHeight(h[rightSpan.first], lumps[rightSpan.first]) : 0;
+        const leftWingY = r.y - leftWingH;
+        const rightWingY = r.y - rightWingH;
+        const leftDockY = y0 - leftH;
+        const rightDockY = y0 - rightH;
+
+        // 两翼积雪涨高触及 Dock 圆角外切点时，与 Dock 顶雪并入同一连续 TRIANGLE_STRIP（同图层、统一底边着色、零叠层）。
+        const mergedL = hasLeft && leftH > 1 && leftWingY <= y0 + rad + 2;
+        const mergedR = hasRight && rightH > 1 && rightWingY <= y0 + rad + 2;
+        const mergeTL = mergedL ? smooth(y0 + rad + 2, y0 - 10, leftWingY) : 0;
+        const mergeTR = mergedR ? smooth(y0 + rad + 2, y0 - 10, rightWingY) : 0;
+        // 在即将融合前平滑把底边基准下移至 r.y（Dock 实体内部随后由 DOCK_FS 精确圆角擦除），消除切换帧的明暗跳变。
+        const botBlendL = hasLeft && leftH > 1 ? smooth(y0 + rad + 20, y0 + rad + 2, leftWingY) : 0;
+        const botBlendR = hasRight && rightH > 1 ? smooth(y0 + rad + 20, y0 + rad + 2, rightWingY) : 0;
+        const seamW = Math.min(rad * 0.7, 13);
+        const wWing = Math.min(rad, 18);
+        const dockW = Math.max(1, topSpan.end - topSpan.start);
+
+        const leftEdgeP = rim.profile(rim.sides[0], 0, leftH);
+        const leftSupportY = Math.min(y0, leftEdgeP ? leftEdgeP.topY : y0);
+        const rightEdgeP = rim.profile(rim.sides[1], 0, rightH);
+        const rightSupportY = Math.min(y0, rightEdgeP ? rightEdgeP.topY : y0);
+
+        const emitWingCol = (i, span, isLeft, merged, mergeT, dockY, supportY) => {
+          let lx = r.colX(i);
           if (i === span.first) lx = span.start;
           else if (i === span.last) lx = span.end;
+          const x = r.x + (i === n - 1 ? r.w : lx);
+          const height = crustHeight(h[i], lumps[i]);
+          let topY = r.y - height;
+          const dEdge = isLeft ? span.end - lx : lx - span.start;
+          if (merged) {
+            if (dEdge < seamW) {
+              const fused = topY + (dockY - topY) * smooth(-seamW, seamW, -dEdge);
+              topY = topY * (1 - mergeT) + fused * mergeT;
+            }
+          } else if (dEdge < wWing && topY < supportY) {
+            // 未融合但两翼高于空 Dock（例如 Dock 刚被清雪）时，对高出的自由雪壁做圆肩收边。
+            const t = Math.max(0, Math.min(1, dEdge / wWing));
+            const shoulder = Math.sqrt(Math.max(0, 1 - (1 - t) * (1 - t)));
+            topY = supportY - (supportY - topY) * shoulder;
+          }
+          emit(x, topY, r.y, 0, 0, lx, z);
+        };
+
+        const emitDockCols = (skipFirst, skipLast) => {
+          const t0 = Math.max(topSpan.first, i0), t1 = Math.min(topSpan.last, i1);
+          if (t1 < t0) return;
+          const ovL = !mergedL && t0 === topSpan.first ? rim.effectiveOverhang(rim.sides[0], leftH) : 0;
+          const ovR = !mergedR && t1 === topSpan.last ? rim.effectiveOverhang(rim.sides[1], rightH) : 0;
+          const CORNICE_STEPS = 5;
+          if (ovL > 0.25) {
+            for (let k = 0; k < CORNICE_STEPS; k++) {
+              const u = 1 - Math.cos((k / CORNICE_STEPS) * (Math.PI / 2));
+              const out = ovL * (1 - u);
+              const lx = topSpan.start - out;
+              const p = rim.profile(rim.sides[0], -out, leftH);
+              if (p) emit(r.x + lx, p.topY, p.botY, 0, 0, lx, z);
+            }
+          }
+          const a = skipFirst ? Math.max(t0, topSpan.first + 1) : t0;
+          const b = skipLast ? Math.min(t1, topSpan.last - 1) : t1;
+          for (let i = a; i <= b; i++) {
+            let lx = r.colX(i);
+            if (i === topSpan.first) lx = topSpan.start;
+            else if (i === topSpan.last) lx = topSpan.end;
+            const height = crustHeight(h[i], lumps[i]);
+            const dL = lx - topSpan.start, dR = topSpan.end - lx;
+            const frac = (lx - topSpan.start) / dockW;
+            const botBlend = botBlendL * (1 - frac) + botBlendR * frac;
+            let topY = y0 - height;
+            let botY = y0;
+            if (dL < rad || dR < rad) {
+              const onLeft = dL <= dR;
+              const dist = Math.max(0, onLeft ? dL : dR);
+              const side = rim.sides[onLeft ? 0 : 1];
+              const p = rim.profile(side, dist, height);
+              botY = p ? p.botY : rim.base(lx);
+              topY = p ? p.topY : botY;
+              const merged = onLeft ? mergedL : mergedR;
+              if (merged) {
+                const mergeT = onLeft ? mergeTL : mergeTR;
+                const wingY = onLeft ? leftWingY : rightWingY;
+                const fused = dist < seamW
+                  ? wingY + (y0 - height - wingY) * smooth(-seamW, seamW, dist)
+                  : y0 - height;
+                topY = topY * (1 - mergeT) + fused * mergeT;
+              }
+            }
+            if (botBlend > 0) botY += (r.y - botY) * botBlend;
+            emit(r.x + lx, topY, botY, 0, 0, lx, z);
+          }
+          if (ovR > 0.25) {
+            for (let k = 1; k <= CORNICE_STEPS; k++) {
+              const u = Math.sin((k / CORNICE_STEPS) * (Math.PI / 2));
+              const out = ovR * u;
+              const lx = topSpan.end + out;
+              const p = rim.profile(rim.sides[1], -out, rightH);
+              if (p) emit(r.x + lx, p.topY, p.botY, 0, 0, lx, z);
+            }
+          }
+        };
+
+        const l0 = Math.max(leftSpan.first, i0), l1 = Math.min(leftSpan.last, i1);
+        const r0 = Math.max(rightSpan.first, i0), r1 = Math.min(rightSpan.last, i1);
+        const canMergeL = mergedL && l1 >= l0 && l1 === leftSpan.last && i0 <= topSpan.first;
+        const canMergeR = mergedR && r1 >= r0 && r0 === rightSpan.first && i1 >= topSpan.last;
+
+        if (canMergeL && canMergeR) {
+          // 两侧均已接触融合：左翼 + Dock 顶 + 右翼合成单一连续三角带，彻底同图层、零接缝。
+          const start = v;
+          for (let i = l0; i <= l1; i++) emitWingCol(i, leftSpan, true, true, mergeTL, leftDockY, leftSupportY);
+          emitDockCols(true, true);
+          for (let i = r0; i <= r1; i++) emitWingCol(i, rightSpan, false, true, mergeTR, rightDockY, rightSupportY);
+          fillSlopes(start, v);
+          this.pileRanges.push(start, v - start);
+        } else if (canMergeL) {
+          if (r1 >= r0) {
+            const start = v;
+            for (let i = r0; i <= r1; i++) emitWingCol(i, rightSpan, false, false, 0, rightDockY, rightSupportY);
+            fillSlopes(start, v);
+            this.pileRanges.push(start, v - start);
+          }
+          const start = v;
+          for (let i = l0; i <= l1; i++) emitWingCol(i, leftSpan, true, true, mergeTL, leftDockY, leftSupportY);
+          emitDockCols(true, false);
+          fillSlopes(start, v);
+          this.pileRanges.push(start, v - start);
+        } else if (canMergeR) {
+          if (l1 >= l0) {
+            const start = v;
+            for (let i = l0; i <= l1; i++) emitWingCol(i, leftSpan, true, false, 0, leftDockY, leftSupportY);
+            fillSlopes(start, v);
+            this.pileRanges.push(start, v - start);
+          }
+          const start = v;
+          emitDockCols(false, true);
+          for (let i = r0; i <= r1; i++) emitWingCol(i, rightSpan, false, true, mergeTR, rightDockY, rightSupportY);
+          fillSlopes(start, v);
+          this.pileRanges.push(start, v - start);
+        } else {
+          // 两侧均未接触两翼（普通雪 / 暴风雪早期）：三段空间分离不重叠，两端保留完整雪檐。
+          if (l1 >= l0) {
+            const start = v;
+            for (let i = l0; i <= l1; i++) emitWingCol(i, leftSpan, true, false, 0, leftDockY, leftSupportY);
+            fillSlopes(start, v);
+            this.pileRanges.push(start, v - start);
+          }
+          if (r1 >= r0) {
+            const start = v;
+            for (let i = r0; i <= r1; i++) emitWingCol(i, rightSpan, false, false, 0, rightDockY, rightSupportY);
+            fillSlopes(start, v);
+            this.pileRanges.push(start, v - start);
+          }
+          const start = v;
+          emitDockCols(false, false);
+          if (v > start) {
+            fillSlopes(start, v);
+            this.pileRanges.push(start, v - start);
+          }
         }
+        continue;
+      }
+
+      let start = v;
+      for (let i = i0; i <= i1; i++) {
+        const lx = r.colX(i);
         const x = r.x + (!isWin && i === n - 1 ? r.w : lx);
-        const rim = r.rim && drop[i] !== 0 ? r.rim : null;
-        const base = rim ? rim.base(lx) : r.y + drop[i];
+        const base = r.y + drop[i];
         const raw = h[i];
-        const height = crustHeight(raw, lumps[i]);
-        const hv = rim ? rim.thickness(lx, height) : height;
+        const hv = crustHeight(raw, lumps[i]);
         const hl = i > 0 ? h[i - 1] - drop[i - 1] : raw - drop[i];
         const hr = i < n - 1 ? h[i + 1] - drop[i + 1] : raw - drop[i];
         const slope = (hr - hl) / (2 * CELL);
@@ -212,14 +402,7 @@ export class Renderer {
           const fade = Math.min(1, lx / endFade, (r.w - lx) / endFade);
           ov = Math.min(raw * 0.4, 6.5) * drips[i] * Math.max(0, fade);
         }
-        const th = hv + ov;
-        // top vertex (just above the crust)
-        d[o++] = x; d[o++] = base - hv - FEATHER; d[o++] = z;
-        d[o++] = -FEATHER; d[o++] = th; d[o++] = slope; d[o++] = lx;
-        // bottom vertex (below the ledge for the contact shadow)
-        d[o++] = x; d[o++] = base + ov + SHADOW; d[o++] = z;
-        d[o++] = th + SHADOW; d[o++] = th; d[o++] = slope; d[o++] = lx;
-        v += 2;
+        emit(x, base - hv, base, ov, slope, lx, z);
       }
       this.pileRanges.push(start, v - start);
     }
@@ -334,10 +517,12 @@ export class Renderer {
     // 2) sprites: reset batches, fill
     for (const b of Object.values(this.batches)) b.reset();
     this.buildParticles(P);
-    if (ground.rim) for (const { slide: s, dir } of ground.rim.sides) {
-      if (!s) continue;
-      const size = s.radius * 2.6;
-      this.batches.front.push(ground.x + s.x, s.y, size, size, dir * s.age * 9, 0, this.texRegs[5], 1, 1, 1, 1);
+    if (ground.rim) for (const { chunks, dir } of ground.rim.sides) {
+      for (let k = 0; k < chunks.length; k++) {
+        const s = chunks[k];
+        const size = s.radius * 2.55;
+        this.batches.front.push(ground.x + s.x, s.y, size, size, dir * (s.age * (8 + k * 2) + k), 0, this.texRegs[5 + (k & 1)], 1, 1, 1, 1);
+      }
     }
     if (play) winterSprites(this.batches.ledge, this.reg, play, dodo, time);
     for (const p of plows) p.draw(this.batches.ledge, this.batches.add, this.reg);

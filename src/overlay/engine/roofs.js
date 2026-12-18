@@ -235,12 +235,12 @@ export class Roof {
     }
   }
 
-  relax(dt, onSpill) {
+  relax(dt, onSpill, rimEnv = null) {
     const h = this.h, n = this.n;
     if (this.flux.length < n) this.flux = new Float32Array(n);
     // 推雪和沉降共用区间边界，台阶之间只能通过飞出的雪团落雪。
     for (const span of this.spans) this.relaxSpan(dt, span);
-    if (this.rim && dt > 0) this.rim.step(dt);
+    if (this.rim && dt > 0) this.rim.step(dt, rimEnv);
     // ends: snow can't hang in mid-air
     if (this.kind === 'window') {
       if (h[0] > EDGE_HOLD) { this.spillL += (h[0] - EDGE_HOLD) * CELL; h[0] = EDGE_HOLD; }
@@ -381,6 +381,14 @@ export class Ledges {
     const g = this.ground;
     const glx = px - g.x;
     if (glx >= 0 && glx <= g.w) {
+      if (g.rim && y1 >= g.y + g.dock.drop - g.peak - 2) {
+        const s0 = g.rim.sides[0], s1 = g.rim.sides[1];
+        if ((s0.overhang > 0 && glx < s0.edge && glx >= s0.edge - s0.overhang) ||
+            (s1.overhang > 0 && glx > s1.edge && glx <= s1.edge + s1.overhang)) {
+          const cornice = g.rim.corniceHit(glx, y0, y1);
+          if (cornice) return cornice;
+        }
+      }
       if (g.rim && g.spanAt(glx).onDock && y0 > g.rim.base(glx) + 1) return null;
       const sy = g.surfaceY(glx);
       if (y1 >= sy) return { roof: g, lx: glx, sy };

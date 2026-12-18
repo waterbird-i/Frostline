@@ -80,17 +80,20 @@ test('分数缩放用实际帧缓冲大小裁剪，雪面三角带在两处台�
   assert.deepEqual(renderer.clipPixels({ x0: 0, y0: 0, x1: 1611, y1: 989 }), { x: 0, y: 0, w: 2014, h: 1236 });
   renderer.buildPiles([g]);
   const ranges = renderer.pileRanges;
+  // 左翼、右翼、Dock 顶三段各自断开，Dock 顶最后绘制以保证两侧雪檐对称覆盖。
   assert.equal(ranges.length, 6);
-  for (const [i, x] of [[2, bottom.x0], [4, bottom.x1]]) {
-    assert.equal(renderer.pileData[(ranges[i]-1)*7], x);
-    assert.equal(renderer.pileData[ranges[i]*7], x);
-    const left = (ranges[i] - 1) * 7, right = (ranges[i] + 1) * 7;
-    assert(Math.abs(Math.abs(renderer.pileData[left + 1] - renderer.pileData[right + 1]) - (72 - g.rim.radius)) < 1e-4);
-    assert.equal(renderer.pileData[(i === 2 ? right : left) + 4], 0);
-  }
+  const [lStart, lCount, rStart, rCount, tStart, tCount] = ranges;
+  assert.equal(renderer.pileData[(lStart + lCount - 1) * 7], bottom.x0);
+  assert.equal(renderer.pileData[rStart * 7], bottom.x1);
+  assert.equal(renderer.pileData[tStart * 7], bottom.x0);
+  assert.equal(renderer.pileData[(tStart + tCount - 1) * 7], bottom.x1);
+  // 无外伸雪檐时，Dock 顶两端在圆角切点处封口为零厚且基底精确落在圆角底端。
+  assert.equal(renderer.pileData[tStart * 7 + 4], 0);
+  assert.equal(renderer.pileData[(tStart + tCount - 1) * 7 + 4], 0);
+  assert(Math.abs(renderer.pileData[(lStart + lCount - 1) * 7 + 1] - renderer.pileData[(tStart + 1) * 7 + 1] - (72 - g.rim.radius)) < 1e-4);
 });
 
-test('不同尺寸和分数边界的两端均贴圆弧变薄，圆角外能承雪，实体内不反穿', () => {
+test('不同尺寸和分数边界的两端：薄雪贴圆弧变薄，深雪能竖直堆高，实体内不反穿', () => {
   const { l, g, sync, play } = setup();
   for (const [x0, x1, height] of [[173.5, 889.2, 42], [301, 908, 72], [33, 1161, 142], [505, 530, 65]]) {
     const y0 = g.y - height;
@@ -104,8 +107,10 @@ test('不同尺寸和分数边界的两端均贴圆弧变薄，圆角外能承�
         const d = r * k / 20, x = edge - dir * d;
         const base = g.rim.base(x), thickness = g.rim.thickness(x, 18);
         assert(Math.abs((base - y0 - r) ** 2 + (r - d) ** 2 - r ** 2) < 1e-6);
-        assert(thickness >= previous && thickness <= d * 1.35 + 1e-6);
-        assert(g.rim.thickness(x, 190) <= d * 1.35 + 1e-6);
+        assert(thickness >= previous - 1e-6);
+        // 薄雪贴圆角柔和收边；深雪可在圆角内侧竖直堆积，不再被固定 1.35 斜率削成斜坡。
+        const thin = g.rim.thickness(x, 5);
+        assert(thin <= 5 + 1e-6 && (k > 0 || thin === 0));
         previous = thickness;
         if (!k) { assert.equal(thickness, 0); continue; }
         const sy = g.surfaceY(x);
@@ -116,6 +121,9 @@ test('不同尺寸和分数边界的两端均贴圆弧变薄，圆角外能承�
         assert.equal(l.hit(x, base + 2, g.y + 1), null);
         if (thickness > 1) assert(play.onSnow(g, x, sy + .5));
       }
+      // 暴风雪深雪（h=190）在距边 r/2 处应显著高于旧线性斜坡 (r/2)*1.35，形成接近竖直的厚雪壁。
+      const deepMid = g.rim.thickness(edge - dir * (r * 0.5), 190);
+      assert(deepMid > 120, `expected steep vertical pile at r/2, got ${deepMid}`);
     }
   }
   for (const dock of [null, { ...bottom, edge: 'left' }, { ...bottom, edge: 'right' }]) {
@@ -406,4 +414,155 @@ test('窄段跳过，切换 Dock 立即撤掉旧车，隐藏、侧置和无 Dock
     car.finish();
     assert.equal(g.plow, null);
   }
+});
+
+test('暴风雪边缘竖直堆积与黏性雪檐：生长、超限成块崩落守恒、停止后静止不抖动', () => {
+  const { l, g } = setup();
+  const [left, top, right] = g.spans;
+  const r = g.rim.radius;
+  const beforeTotal = () => snowMass(g, left) + snowMass(g, top) + snowMass(g, right)
+    + g.rim.sides.reduce((s, side) => s + side.chunks.reduce((a, c) => a + c.mass, 0), 0);
+
+  let added = 0;
+  let calved = [0, 0];
+  let maxOv = [0, 0];
+  let powderCalls = 0;
+  const onPowder = () => { powderCalls++; };
+
+  // 模拟暴风雪向 Dock 顶面持续大量沉积（两翼保持低雪以便持续观察雪檐崩落）
+  for (let frame = 0; frame < 600; frame++) {
+    if (frame < 360) {
+      // 每帧给 Dock 顶均匀增雪，同时记录精确增雪质量
+      const pre = beforeTotal();
+      for (let i = top.first; i <= top.last; i++) {
+        g.h[i] = Math.min(g.maxH, g.h[i] + 0.35);
+      }
+      added += beforeTotal() - pre;
+    }
+    const prevOv = g.rim.sides.map(s => s.overhang);
+    g.relax(1 / 60, () => {}, { wind: 90, onPowder });
+    for (let j = 0; j < 2; j++) {
+      const s = g.rim.sides[j];
+      maxOv[j] = Math.max(maxOv[j], s.overhang);
+      if (s.overhang < prevOv[j] - 0.5) calved[j]++;
+    }
+    // 全程逐帧质量严格守恒
+    assert(Math.abs(beforeTotal() - added) < 0.05, `mass drift at frame ${frame}: ${beforeTotal()} vs ${added}`);
+  }
+
+  // 1) 两侧均长出了明显的黏性雪檐，且顺风侧(右侧 wind=+90)可达较大外伸且不超过物理上限
+  assert(maxOv[0] > 4 && maxOv[1] > 4, `overhang too small: ${maxOv}`);
+  assert(g.rim.sides.every(s => s.overhang <= Math.min(11, r * 0.55) * 1.15));
+  // 2) 暴风雪增厚期间两侧都触发了成块崩落、产生碎雪粉并真实落到同侧两翼
+  assert(calved[0] >= 1 && calved[1] >= 1, `expected calving on both sides: ${calved}`);
+  assert(powderCalls > 0);
+  assert(snowMass(g, left) > 40 && snowMass(g, right) > 40);
+  // 3) 边缘仍能竖直堆高（距边 5 DIP 处的可见高度远高于旧 5*1.35=6.75 的干沙斜坡）
+  const y0 = g.y + g.dock.drop;
+  const visLeft = y0 - g.surfaceY(g.dock.start + 5);
+  const visRight = y0 - g.surfaceY(g.dock.end - 5);
+  assert(visLeft > 60 && visRight > 60, `expected vertical edge pile, got L=${visLeft}, R=${visRight}`);
+  // 4) 外伸雪檐顶面能承接下落雪花，而雪檐下方空间仍保持穿透
+  const rightSide = g.rim.sides[1];
+  const probeX = g.dock.end + rightSide.overhang * 0.5;
+  const hitTop = l.hit(probeX, y0 - 200, y0 + 50);
+  assert(hitTop && hitTop.roof === g && hitTop.lx < g.dock.end);
+  assert.equal(l.hit(probeX, g.rim.base(g.dock.end) + 2, g.rim.base(g.dock.end) + 10), null);
+
+  // 5) 停止降雪后，再模拟 300 帧静止观察：无新崩落、雪檐与边缘高度平滑收敛且无抖动
+  const snapOv = g.rim.sides.map(s => s.overhang);
+  let prevFrameOv = [...snapOv];
+  let prevEdgeH = [g.heightAt(g.dock.start + 6), g.heightAt(g.dock.end - 6)];
+  for (let frame = 0; frame < 300; frame++) {
+    g.relax(1 / 60, () => {}, { wind: 0 });
+    assert(g.rim.sides.every(s => s.chunks.length === 0));
+    const curEdgeH = [g.heightAt(g.dock.start + 6), g.heightAt(g.dock.end - 6)];
+    for (let j = 0; j < 2; j++) {
+      // 无回弹/闪烁抖动，单帧变化微乎其微
+      assert(Math.abs(g.rim.sides[j].overhang - prevFrameOv[j]) < 0.02);
+      assert(Math.abs(curEdgeH[j] - prevEdgeH[j]) < 0.05);
+      prevFrameOv[j] = g.rim.sides[j].overhang;
+      prevEdgeH[j] = curEdgeH[j];
+    }
+  }
+  for (let j = 0; j < 2; j++) assert(Math.abs(g.rim.sides[j].overhang - snapOv[j]) < 0.25);
+
+  // 6) 渲染三角带包含外伸雪檐且最外端精准归零封口，清空积雪后雪檐立即归零不悬空
+  const renderer = Object.assign(Object.create(Renderer.prototype), {
+    W: 1200, H: 700, canvas: { width: 1200, height: 700 }, dpr: 1,
+    pileData: new Float32Array(8192), pileRanges: [],
+  });
+  renderer.buildPiles([g]);
+  const [, , , , tStart, tCount] = renderer.pileRanges;
+  assert(renderer.pileData[tStart * 7] < bottom.x0);
+  assert(renderer.pileData[(tStart + tCount - 1) * 7] > bottom.x1);
+  assert(renderer.pileData[tStart * 7 + 4] < 1e-4);
+  assert(renderer.pileData[(tStart + tCount - 1) * 7 + 4] < 1e-4);
+
+  g.h.fill(0);
+  g.relax(1 / 60);
+  assert(g.rim.sides.every(s => s.overhang === 0 && s.chunks.length === 0));
+});
+
+test('同层连续性：两翼高于或低于 Dock 顶面融合时合成单一连续三角带，接缝无叠层与明暗跳变', () => {
+  const { g } = setup();
+  const [left, top, right] = g.spans;
+  const renderer = Object.assign(Object.create(Renderer.prototype), {
+    W: 1200, H: 700, canvas: { width: 1200, height: 700 }, dpr: 1,
+    pileData: new Float32Array(8192), pileRanges: [],
+  });
+
+  // 1) 双侧融合：左翼(h=180)高于 Dock 顶(h=70 -> y=558)，右翼(h=95 -> y=605)低于 Dock 顶(y=558)但已没过 Dock 圆角
+  g.h.fill(180, left.first, left.last + 1);
+  g.h.fill(70, top.first, top.last + 1);
+  g.h.fill(95, right.first, right.last + 1);
+  g.peak = 180;
+  renderer.buildPiles([g]);
+  assert.equal(renderer.pileRanges.length, 2, '两侧均接触融合时应合并为单条连续 TRIANGLE_STRIP');
+  const [start, count] = renderer.pileRanges;
+  const cols = count / 2;
+  let prevX = -Infinity;
+  let prevTopY = null;
+  for (let k = 0; k < cols; k++) {
+    const o = (start + k * 2) * 7;
+    const x = renderer.pileData[o];
+    const topY = renderer.pileData[o + 1] + 2.6;
+    const th = renderer.pileData[o + 4];
+    const botY = renderer.pileData[o + 7 + 1] - 6;
+    // x 严格递增，零重叠 overdraw
+    assert(x > prevX, `non-monotonic x at col ${k}: ${x} <= ${prevX}`);
+    // 整条融合带统一使用屏底 botY = g.y，确保接缝处 t = d/h 与 v_anchor 零明暗跳变
+    assert(Math.abs(botY - g.y) < 1e-4, `botY discontinuity at x=${x}: ${botY}`);
+    assert(Math.abs(th - (g.y - topY)) < 1e-3);
+    // 接缝两侧顶面连续过渡，无深 V 断崖或 0 厚凹口
+    if (prevTopY !== null && (Math.abs(x - bottom.x0) < 25 || Math.abs(x - bottom.x1) < 25)) {
+      assert(Math.abs(topY - prevTopY) < 25, `steep seam discontinuity at x=${x}: ${prevTopY} -> ${topY}`);
+      assert(th > 50, `unexpected seam dip at x=${x}: th=${th}`);
+    }
+    prevX = x;
+    prevTopY = topY;
+  }
+
+  // 2) 单侧融合：左翼高(h=180)与 Dock 顶(h=50)融合，右翼低(h=25)保持分离不重叠
+  g.h.fill(180, left.first, left.last + 1);
+  g.h.fill(50, top.first, top.last + 1);
+  g.h.fill(25, right.first, right.last + 1);
+  g.peak = 180;
+  renderer.buildPiles([g]);
+  assert.equal(renderer.pileRanges.length, 4, '单侧融合应为 2 条三角带（右翼独立 + 左翼与 Dock 顶融合）');
+  const [, , mStart, mCount] = renderer.pileRanges;
+  assert.equal(renderer.pileData[mStart * 7], 0);
+  assert(renderer.pileData[(mStart + mCount - 1) * 7] >= bottom.x1);
+
+  // 3) Dock 顶清空(h=0)而两翼仍高(h=180)时：不融合、不在空 Dock 画雪，高出部分收成圆肩
+  g.h.fill(180, left.first, left.last + 1);
+  g.h.fill(0, top.first, top.last + 1);
+  g.h.fill(25, right.first, right.last + 1);
+  g.peak = 180;
+  renderer.buildPiles([g]);
+  assert.equal(renderer.pileRanges.length, 6);
+  const [lStart, lCount] = renderer.pileRanges;
+  const leftLastTopY = renderer.pileData[(lStart + lCount - 2) * 7 + 1] + 2.6;
+  const leftInnerTopY = renderer.pileData[(lStart + lCount - 16) * 7 + 1] + 2.6;
+  assert(leftLastTopY > leftInnerTopY + 30, `expected rounded shoulder beside empty Dock: edge=${leftLastTopY}, inner=${leftInnerTopY}`);
 });

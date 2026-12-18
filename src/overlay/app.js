@@ -459,7 +459,10 @@ function step(dt, elapsed = dt) {
 
   // settle
   for (const r of ledges.list) r.relax(dt, spill);
-  ledges.ground.relax(dt, spill);
+  ledges.ground.relax(dt, spill, {
+    wind,
+    onPowder: (x, y, vx, vy, spread, count) => P.powder(x, y, vx, vy, spread, count, 0),
+  });
 
   // melt-away (Clear / Snooze)
   if (S.clearing > 0) {
@@ -530,7 +533,7 @@ function anythingVisible() {
   if (S.clearing > 0) return true;
   if (play.drag || play.stacks.some(s => play.present(s)) || dodo.busy || dodo.visible) return true;
   if (P.n > 0 || plows.length || S.frost > 0.004 || S.intensity > 0.002) return true;
-  if (ledges.ground.peak > 0.02 || ledges.ground.rim?.sides.some(s => s.slide)) return true;
+  if (ledges.ground.peak > 0.02 || ledges.ground.rim?.sides.some(s => s.chunks.length > 0)) return true;
   for (const r of ledges.list) if (r.peak > 0.02) return true;
   return false;
 }
