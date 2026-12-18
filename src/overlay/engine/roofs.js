@@ -286,6 +286,7 @@ export class Ledges {
     this.time += dt;
     this.windows = windows;
     this.clip = env.clip || null;
+    this.workTop = env.workTop ?? env.topLimit ?? 0;
     const seen = new Set();
     const list = [];
     for (const win of windows) {
@@ -336,6 +337,7 @@ export class Ledges {
     }
     // ground: the bottom of the screen, unless something (the Windows taskbar) claims that strip
     const g = this.ground;
+    g.clip = this.clip;
     const gr = env.ground || { x: 0, y: env.H, w: env.W };
     g.x = gr.x; g.y = gr.y; g.z = -1;
     // 切换 Dock 时沿用已有的高度场和雪球。

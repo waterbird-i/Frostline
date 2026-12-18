@@ -10,7 +10,7 @@ const CX = 32, CY = PLOW.GROUND;   // pivot (ground contact, middle of the truck
 const easeOutBack = (t) => { const c1 = 1.9, c3 = c1 + 1; return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2); };
 const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
 
-export function groundPlows(g, play, dodo, manual, delay) {
+export function groundPlows(g, play, dodo, manual, delay, partner) {
   const cars = [];
   for (const span of g.spans) {
     if (span.plow) continue;
@@ -31,16 +31,16 @@ export function groundPlows(g, play, dodo, manual, delay) {
     if (!manual && mass <= 400 * width / g.w) continue;
     const scale = Math.min(maxScale, Math.max(1.3, peak / 17));
     // 已经离地时给落点留出避让时间，避免新车正好从脚下弹出。
-    const lx = dodo.jump?.to ?? dodo.lx;
-    const local = dodo.visible && dodo.character === 'dodo' && g.spanAt(lx) === span;
+    const feet = [dodo, partner].filter(d => d?.visible && d.character === 'dodo' && !d.events?.perch)
+      .map(d => d.jump?.to ?? d.lx).filter(x => g.spanAt(x) === span);
     // Dock 顶从离伙伴较远的一端出现；两翼可以从屏幕外驶入。
     let dir = Math.random() < 0.5 ? 1 : -1;
-    if (g.dock && local) {
-      if (span.onDock) dir = lx < (start + end) / 2 ? -1 : 1;
+    if (g.dock && feet.length) {
+      if (span.onDock) dir = Math.min(...feet) - start < end - Math.max(...feet) ? -1 : 1;
       else dir = start === 0 ? 1 : -1;
     }
-    const distance = dir > 0 ? lx - start : end - lx;
-    const near = local && distance < 65 * scale + 80;
+    const distance = dir > 0 ? Math.min(...feet) - start : end - Math.max(...feet);
+    const near = distance < 65 * scale + 80;
     cars.push(new Plow(g, { span, dir, scale, delay: man ? 0.15 : delay, speed: 170 + 45 * scale,
       fullPass: man || near, leadIn: near ? Math.max(0, 145 - distance) : 0 }));
   }

@@ -5,6 +5,7 @@ const inside = (p, rect) => p.x >= rect.x && p.y >= rect.y && p.x < rect.x + rec
 const overlaps = (a, b) => a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
 
 const DODO_HIT = Number.MAX_SAFE_INTEGER;
+const isDodo = id => id === DODO_HIT || id === DODO_HIT - 1;
 
 // 保留指针所在的可见部分。角色贴边时，不能因鞋底热区伸进 Dock 而丢掉整个命中窗。
 function visibleRect(rect, bounds, area, top, obstacles, p) {
@@ -94,14 +95,14 @@ class BallHit {
     if (!this.allowed(o)) return this.drop(o);
     if (lease?.down) {
       if (lease.owner !== o) return;
-      if (!data.id && (lease.id !== DODO_HIT || data.token === lease.token)) return this.drop(o);
+      if (!data.id && (!isDodo(lease.id) || data.token === lease.token)) return this.drop(o);
       if (lease.id === data.id && data.token === lease.token) lease.seen = this.now();
       return;
     }
     if (!data.id) return this.drop(o);
     if (data.token != null) return;
     const { id, x, y, half, width, height } = data;
-    const dodo = id === DODO_HIT;
+    const dodo = isDodo(id);
     if (![id, x, y].every(Number.isSafeInteger) || id <= 0) return this.drop(o);
     if (dodo ? ![width, height].every(v => Number.isSafeInteger(v) && v > 0 && v <= 104)
       : !Number.isSafeInteger(half) || half < 3 || half > 19) return this.drop(o);
@@ -150,7 +151,7 @@ class BallHit {
     if (this.now() - l.pulse > 420) return this.dispose();
     if (!this.onCurrentSpace()) return this.retire();
     if (!this.live(l)) return this.drop();
-    const p = this.point(l.owner, l.down && l.id === DODO_HIT);
+    const p = this.point(l.owner, l.down && isDodo(l.id));
     if (!p || kind === 'cancel') return this.drop();
     if (kind === 'down' && !l.down) {
       if (!inside(this.screen.getCursorScreenPoint(), l.rect)) return this.drop();
@@ -195,7 +196,7 @@ class BallHit {
     // 不复用已经失去心跳的局部进程，否则下一帧悬停又会激活同一个失联窗口。
     if (this.now() - l.pulse > 420) return this.dispose();
     if (!this.onCurrentSpace()) return this.retire();
-    if (!this.live(l) || !this.point(l.owner, l.down && l.id === DODO_HIT) ||
+    if (!this.live(l) || !this.point(l.owner, l.down && isDodo(l.id)) ||
         (!l.down && !inside(this.screen.getCursorScreenPoint(), l.rect))) this.drop();
   }
 
@@ -223,4 +224,4 @@ class BallHit {
   }
 }
 
-module.exports = { BallHit, DODO_HIT };
+module.exports = { BallHit, isDodo };

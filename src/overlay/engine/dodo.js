@@ -13,12 +13,13 @@ const GRAVITY = 940;
 const BEND = 0.42, LIFT = 0.94, WINDUP = 1.38, RELEASE = 1.59, REST = 2.18;
 
 export class Dodo {
-  constructor(ground, { walk = motionBag(), play = motionBag(), random } = {}) {
+  constructor(ground, { walk = motionBag(), play = motionBag(), random, dark = false } = {}) {
     this.ground = ground;
+    this.dark = dark;
     this.pickWalk = walk;
     this.pickPlay = play;
     this.lx = 0;
-    this.dir = 1;
+    this.dir = dark ? -1 : 1;
     this.time = 0;
     this.next = 26;
     this.walkAt = 5;
@@ -53,7 +54,7 @@ export class Dodo {
   get busy() { return this.throwTime != null || !!this.shot; }
   get x() { return this.ground.x + this.lx; }
   get y() {
-    if (this.events?.current) return this.events.y;
+    if (this.events?.current || this.events?.perch) return this.events.y;
     if (this.jump?.y != null) return this.jump.y;
     if (this.reactions.current?.y != null) return this.reactions.current.y;
     const g = this.ground;
@@ -66,7 +67,7 @@ export class Dodo {
     if (this.busy || this.jump || this.events?.locked || this.reactions.current?.kind === 'dodge') return 'busy';
     const g = this.ground;
     if (g.w < 160) return 'empty';
-    if (!this.lx) this.lx = Math.max(42, g.w * 0.18);
+    if (!this.lx) this.lx = this.startX();
     const bird = this.character === 'bird';
     // 进行中的步子先落稳。手动投雪和自动投雪共用一次查找、一次取雪。
     const from = this.walk?.to ?? this.lx;
@@ -102,11 +103,16 @@ export class Dodo {
     return 'ready';
   }
 
+  startX() {
+    const inset = Math.max(42, this.ground.w * 0.18);
+    return this.dark ? this.ground.w - inset : inset;
+  }
+
   step(dt, particles, snowy, auto, play) {
     const g = this.ground;
     this.time += dt;
     if (g.w < 160) { this.stop(); return; }
-    if (!this.lx) this.goal = this.lx = Math.max(42, g.w * 0.18);
+    if (!this.lx) this.goal = this.lx = this.startX();
     this.lx = clamp(this.lx, 26, g.w - 26);
     this.goal = clamp(this.goal, 26, g.w - 26);
     const orig = this.character === 'dodo' && this.events;
@@ -235,6 +241,7 @@ export class Dodo {
   inkPose(t = this.throwTime) {
     const original = this.events?.frame;
     if (original) return { original, x: 0, y: 0, air: 0, shadowY: this.y };
+    if (this.events?.perch) return { ...idlePose(0), shadowY: this.y };
     if (this.jump) return jumpPose(this);
     if (this.reactions.current) return this.reactions.pose();
     const p = this.walk ? walkPose(this.walk)

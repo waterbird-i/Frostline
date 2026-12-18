@@ -1,7 +1,8 @@
 import { INK_SCALE } from './dodoMotion.js';
 import { crustY } from './snowSurface.js';
+import { findPerch, followPerch } from './dodoPerch.js';
 
-// 复用雪球已有的局部命中窗口。保留一个不会和递增球号冲突的安全整数。
+// 黑白伙伴各占一个固定编号，共用雪球已有的局部命中窗口。
 export const DODO_HIT = Number.MAX_SAFE_INTEGER;
 const clamp = (x, lo, hi) => Math.max(lo, Math.min(x, hi));
 const FALL_GRAVITY = 1850;
@@ -58,7 +59,27 @@ export function safeFootX(g, x) {
     else if (x >= end && g.w - end >= 2 * margin) x = Math.max(x, end + margin);
     else if (end - start >= 2 * margin) x = clamp(x, start + margin, end - margin);
   }
-  return clamp(x, margin, g.w - margin);
+  const c = g.clip, dock = c?.dock;
+  let lo = Math.max(0, (c?.x0 ?? g.x) - g.x);
+  let hi = Math.min(g.w, (c?.x1 ?? g.x + g.w) - g.x);
+  if (dock?.edge === 'left') lo = Math.max(lo, dock.x1 - g.x);
+  if (dock?.edge === 'right') hi = Math.min(hi, dock.x0 - g.x);
+  return clamp(x, lo + margin, hi - margin);
+}
+
+// 两扇窗同时消失时，第二只还要避开第一只正在飞往的落点。
+function landingX(d, partner) {
+  const g = d.ground;
+  const x = safeFootX(g, d.lx);
+  if (!partner?.visible || partner.events?.grab || partner.events?.perch) return x;
+  const other = partner.events?.air?.to ?? partner.lx;
+  if (Math.abs(x - other) >= 60 || g.spanAt(x) !== g.spanAt(other)) return x;
+  const side = x < other ? -1 : 1;
+  for (const dir of [side, -side]) {
+    const next = safeFootX(g, other + dir * 62);
+    if (g.spanAt(next) === g.spanAt(x) && Math.abs(next - other) >= 60) return next;
+  }
+  return x;
 }
 
 // 低位横拖经过台阶时，脚底在最后一段距离内连续抬高，不能一帧跳过整座 Dock。
@@ -73,13 +94,14 @@ function dragFloor(g, x) {
 export class DodoEvents {
   constructor(dodo, clips, random = Math.random) {
     this.d = dodo;
+    this.id = DODO_HIT - Number(dodo.dark);
     this.clips = clips;
     this.random = random;
     this.reset();
   }
 
   reset() {
-    this.grab = this.air = this.current = null;
+    this.grab = this.air = this.current = this.perch = null;
     this.finished = false;
     this.idleAt = null;
   }
@@ -97,10 +119,10 @@ export class DodoEvents {
   }
 
   get y() {
-    return this.air?.y ?? crustY(this.d.ground, this.d.lx);
+    return this.air?.y ?? this.perch?.y ?? crustY(this.d.ground, this.d.lx);
   }
 
-  get locked() { return !!this.grab || !!this.air || this.current?.name === 'exit'; }
+  get locked() { return !!this.grab || !!this.air || !!this.perch || this.current?.name === 'exit'; }
 
   target(cursor) {
     const d = this.d;
@@ -110,9 +132,10 @@ export class DodoEvents {
     const x = Math.floor(d.x + (d.dir > 0 ? b.left : -b.right) * INK_SCALE) - pad;
     const y = Math.floor(d.y + b.top * INK_SCALE) - pad;
     const right = Math.ceil(d.x + (d.dir > 0 ? b.right : -b.left) * INK_SCALE) + pad;
-    const bottom = Math.ceil(d.y + b.bottom * INK_SCALE) + pad;
+    // 停稳后把标题栏完整留给用户拖窗。
+    const bottom = Math.min(Math.ceil(d.y + b.bottom * INK_SCALE) + pad, Math.floor(this.perch?.roof.y ?? Infinity));
     if (cursor.x < x || cursor.x >= right || cursor.y < y || cursor.y >= bottom) return null;
-    return { id: DODO_HIT, x, y, width: right - x, height: bottom - y };
+    return { id: this.id, x, y, width: right - x, height: bottom - y };
   }
 
   begin(point, verified = false) {
@@ -130,6 +153,7 @@ export class DodoEvents {
     if (!grab.moved) {
       if (Math.hypot(dx, dy) < 3) return;
       grab.moved = true;
+      this.perch = null;
       d.cancelThrow();
       d.reactions.reset();
       d.jump = null;
@@ -143,16 +167,37 @@ export class DodoEvents {
     this.air.y = clamp(grab.foot + dy, Math.min(68, grab.foot), dragFloor(g, d.lx));
   }
 
-  release(point) {
+  release(point, ledges, partner) {
     if (!this.grab) return;
     this.move(point);
+    const moved = this.grab.moved;
     this.grab = null;
-    if (this.air) {
-      const d = this.d;
-      // 松手点恰在台阶边界时，在下落途中平滑挪到可以放下两只脚的位置。
-      this.air.from = d.lx;
-      this.air.to = safeFootX(d.ground, d.lx);
-      this.air.startY = this.air.y;
+    if (!moved) return;
+    if (point && ledges) this.perch = findPerch(ledges, this.d, partner, point);
+    if (this.perch) this.air = null;
+    else this.fall(partner);
+  }
+
+  fall(partner) {
+    const d = this.d, y = this.y;
+    this.perch = null;
+    // 松手或窗沿失效时，沿原有轨迹落到能放下两只脚的雪面。
+    this.air = { y, vy: 0, from: d.lx, to: landingX(d, partner), startY: y };
+    if (this.current?.name !== 'drag') this.play('drag');
+  }
+
+  follow(dt) {
+    const p = this.perch, spot = followPerch(p);
+    if (!spot) return this.fall(p.partner);
+    const d = this.d;
+    const settling = p.elapsed < 0.14;
+    p.elapsed += dt;
+    const u = Math.min(1, p.elapsed / 0.14);
+    const k = u * u * (3 - 2 * u);
+    d.goal = d.lx = p.fromX + (spot.x - p.fromX) * k - d.ground.x;
+    p.y = p.fromY + (spot.y - p.fromY) * k;
+    if (settling && u === 1) {
+      this.play('fall');
     }
   }
 
@@ -165,6 +210,7 @@ export class DodoEvents {
   step(dt) {
     const d = this.d;
     if (this.grab && !this.grab.moved) return true;
+    if (this.perch) this.follow(dt);
     if (this.air && !this.grab) {
       const air = this.air;
       air.to = safeFootX(d.ground, air.to);
@@ -199,6 +245,7 @@ export class DodoEvents {
       this.idleAt ??= d.time + 1.5 + 3.5 * this.random();
       if (d.time >= this.idleAt) this.play('idle');
     }
-    return false;
+    // 保留原作待机动画，停靠期间不启动地面的散步、跳跃和取雪。
+    return !!this.perch;
   }
 }

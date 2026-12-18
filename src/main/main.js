@@ -3,7 +3,7 @@ const {
   app, BrowserWindow, Tray, Menu, screen, ipcMain, powerMonitor, nativeImage, dialog,
 } = require('electron');
 const path = require('path');
-const { BallHit, DODO_HIT } = require('./ball-hit');
+const { BallHit, isDodo } = require('./ball-hit');
 const { measureDock } = require('./dock');
 const { Store } = require('./store');
 const DEFAULTS = require('../shared/defaults');
@@ -434,7 +434,7 @@ function idleTick() {
 // ------------------------------------------------------------------ IPC
 function registerIpc() {
   ipcMain.on('overlay:hit', (e, data) => {
-    if (e.senderFrame !== e.sender.mainFrame || (quitting && data?.id && data.id !== DODO_HIT)) return;
+    if (e.senderFrame !== e.sender.mainFrame || (quitting && data?.id && !isDodo(data.id))) return;
     hit.update(overlayFor(e.sender), data);
   });
   ipcMain.on('ball:input', (e, kind, token) => {
@@ -448,7 +448,8 @@ function registerIpc() {
       return;
     }
     const name = companionName();
-    const notices = { empty: '底部的雪还不够，试试「来场暴风雪」', busy: name + ' 正在扔雪球', ready: '看屏幕底部，' + name + ' 要出手了！' };
+    const notices = { empty: '底部的雪还不够，试试「来场暴风雪」', busy: name + ' 正在扔雪球',
+      perched: '把一只 dodo 拖回地面，就能取雪了', ready: '看屏幕底部，' + name + ' 要出手了！' };
     if (Object.hasOwn(notices, result)) send(panel, 'panel:notice', notices[result]);
   });
   ipcMain.handle('overlay:hello', (e) => {

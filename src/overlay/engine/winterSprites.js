@@ -46,7 +46,7 @@ function inkDodo(push, d) {
     push('shadow', x + dir * pose.x * INK_SCALE, pose.shadowY, 57 - pose.air * .4, 0, 0, .48 - pose.air * .009, 8);
   }
   // 一块图同时包含耳、头、腿和鞋。负宽度只在最后一步镜像，接触点与角色完全同步。
-  push('inkHead', x, y - (INK_TILE.baseline - INK_TILE.size / 2) * INK_SCALE, dir * INK_TILE.size * INK_SCALE, 0);
+  push(d.dark ? 'inkDark' : 'inkHead', x, y - (INK_TILE.baseline - INK_TILE.size / 2) * INK_SCALE, dir * INK_TILE.size * INK_SCALE, 0);
   if (d.held) {
     const { handX, handY } = d.pose();
     const bx = x + dir * handX, by = y + handY;
@@ -95,14 +95,14 @@ export function snowSprites(push, play, time, foreground) {
   }
 }
 
-export function winterSprites(batch, regions, play, dodo, time) {
+export function winterSprites(batch, regions, play, companions, time) {
   const push = (name, x, y, size, z, angle = 0, alpha = 1, height = Math.abs(size)) => {
     batch.push(x, y, size, height, angle, z, regions[name], 1, 1, 1, alpha);
   };
-  const a = dodo?.reactions?.current;
-  const foreground = a?.kind === 'ball' && !a.hit ? a.stack : null;
+  const foreground = companions.find(d => d.reactions.current?.kind === 'ball' && !d.reactions.current.hit)?.reactions.current.stack;
   snowSprites(push, play, time, foreground);
-  if (dodo?.visible) companionSprites(push, dodo);
+  for (const d of companions) if (d.visible && !d.events?.grab) companionSprites(push, d);
+  for (const d of companions) if (d.visible && d.events?.grab) companionSprites(push, d);
   if (foreground?.balls[0]) sphere(push, foreground.balls[0], foreground.roof.depth);
   if (play.drag) {
     const { ball, snap } = play.drag;

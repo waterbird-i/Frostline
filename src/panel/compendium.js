@@ -10,8 +10,8 @@ import { encounterPage } from './encounters.js';
 const originals = [
   { id: 'idle', file: 'idle', title: '待机中~', text: '歇脚时，偶尔对你眨眨眼。' },
   { id: 'appear', file: 'appear', title: '我来了！', text: '启动雪栖时，从洞里探出头。' },
-  { id: 'drag_hold', file: 'drag', title: '起飞！', text: '按住我的脸拖动，晃着脚起飞。' },
-  { id: 'drag_release', file: 'fall', title: '着陆~', text: '松手后落回雪面，摆个姿势。' },
+  { id: 'drag_hold', file: 'drag', title: '起飞！', text: '按住黑色或白色 dodo，拖到窗口上沿。' },
+  { id: 'drag_release', file: 'fall', title: '着陆~', text: '松手停在窗沿，拖到空处就能落回地面。' },
   { id: 'exit', file: 'exit', title: '拜拜啦~', text: '退出雪栖时，转动天线飞走。' },
 ];
 const inkActions = [
