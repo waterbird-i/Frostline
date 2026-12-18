@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import plan from '../src/main/update-plan.js';
 
-const { isNewer, flavorFor, pickAsset, parseSums, planRelease } = plan;
+const { isNewer, flavorFor, pickAsset, parseSums, planRelease, tagFromPage, releaseFromSums } = plan;
 const PREFIX = 'https://github.com/waterbird-i/Frostline/releases/download/';
 const asset = (name) => ({ name, size: 10, browser_download_url: PREFIX + 'v0.4.0/' + name });
 const release = (over = {}) => ({
@@ -64,4 +64,22 @@ test('缺校验文件、外部地址或不支持的平台只给下载页', () =>
   assert.equal(linux.asset, null);
   assert.match(linux.page, /releases\/tag\/v0\.4\.0$/);
   assert.equal(planRelease(foreign, { ...opts, prefix: null }).asset.url, 'https://evil.example/xueqi-macOS-arm64-v0.4.0.zip');
+});
+
+test('API 被限流时由最新版跳转和校验清单拼出发布信息', () => {
+  const tags = 'https://github.com/waterbird-i/Frostline/releases/tag/';
+  assert.equal(tagFromPage(tags + 'v0.4.0', tags), 'v0.4.0');
+  assert.equal(tagFromPage(tags + 'v0.4.0\n', tags), 'v0.4.0');
+  for (const url of ['https://github.com/waterbird-i/Frostline/releases', tags + '0.4.0', tags + 'v0.4.0-beta', tags + 'v0.4']) {
+    assert.equal(tagFromPage(url, tags), null);
+  }
+  const h = 'a'.repeat(64);
+  const sums = [`${h}  ../evil-macOS-arm64.zip`, `${h}  xueqi-macOS-arm64-v0.4.0.zip`, `${h} *xueqi-Windows-x64-Setup-v0.4.0.exe`].join('\n');
+  const rel = releaseFromSums('v0.4.0', tags + 'v0.4.0', PREFIX, sums);
+  assert.equal(rel.assets.length, 3);
+  const mac = planRelease(rel, { current: '0.3.1', flavor: 'mac-zip', arch: 'arm64', prefix: PREFIX });
+  assert.equal(mac.asset.url, PREFIX + 'v0.4.0/xueqi-macOS-arm64-v0.4.0.zip');
+  assert.equal(mac.sums, PREFIX + 'v0.4.0/SHA256SUMS');
+  assert.ok(planRelease(rel, { current: '0.3.1', flavor: 'win-setup', arch: 'x64', prefix: PREFIX }).asset);
+  assert.equal(planRelease({ tag_name: 'v0.3.1' }, { current: '0.3.1', flavor: 'mac-zip', arch: 'arm64', prefix: PREFIX }), null);
 });

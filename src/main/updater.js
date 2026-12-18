@@ -6,7 +6,7 @@ const crypto = require('node:crypto');
 const fs = require('original-fs');
 const path = require('node:path');
 const { execFile, spawn } = require('node:child_process');
-const { flavorFor, parseSums, planRelease } = require('./update-plan');
+const { flavorFor, isNewer, parseSums, planRelease, releaseFromSums, tagFromPage } = require('./update-plan');
 
 const REPO = 'waterbird-i/Frostline';
 // 仅供本机验证假发布源。正式源只接受本仓库 Release 的下载地址。
@@ -14,6 +14,7 @@ const OVERRIDE = process.env.XUEQI_UPDATE_FEED || null;
 const FEED = OVERRIDE || `https://api.github.com/repos/${REPO}/releases/latest`;
 const PREFIX = OVERRIDE ? null : `https://github.com/${REPO}/releases/download/`;
 const RELEASES = `https://github.com/${REPO}/releases/latest`;
+const TAGS = `https://github.com/${REPO}/releases/tag/`;
 const FIRST_MS = OVERRIDE ? 3000 : 60_000;
 const EVERY_MS = 6 * 3600_000;
 
@@ -81,6 +82,35 @@ function createUpdater({ enabled, onChange }) {
     return res;
   }
 
+  // 匿名 API 按出口 IP 每小时限 60 次，共用网络时常被用完。改读网页的最新版跳转与同版校验清单。
+  async function latestRelease() {
+    try {
+      return await (await fetchOk(FEED, 'application/vnd.github+json')).json();
+    } catch (err) {
+      if (!PREFIX) throw err;
+    }
+    const page = await redirectTarget(RELEASES);
+    const tag = tagFromPage(page, TAGS);
+    if (!tag) throw new Error('无法获取最新版本');
+    if (!isNewer(tag, app.getVersion())) return { tag_name: tag };
+    const sums = await (await fetchOk(`${PREFIX}${tag}/SHA256SUMS`, 'text/plain')).text();
+    return releaseFromSums(tag, page, PREFIX, sums);
+  }
+
+  // net.fetch 跟随跳转后不给出最终地址，只能用 net.request 截下跳转目标。
+  function redirectTarget(url) {
+    return new Promise((resolve, reject) => {
+      const req = net.request({ url, method: 'HEAD', redirect: 'manual' });
+      const timer = setTimeout(() => { req.abort(); reject(new Error('请求超时')); }, 30_000);
+      const settle = (fn, value) => { clearTimeout(timer); fn(value); };
+      req.setHeader('User-Agent', 'xueqi-updater');
+      req.on('redirect', (status, method, to) => { req.abort(); settle(resolve, to); });
+      req.on('response', () => settle(resolve, null));
+      req.on('error', (err) => settle(reject, err));
+      req.end();
+    });
+  }
+
   async function download(plan) {
     const sums = parseSums(await (await fetchOk(plan.sums, 'application/octet-stream')).text());
     const expected = sums.get(plan.asset.name);
@@ -133,7 +163,7 @@ function createUpdater({ enabled, onChange }) {
     busy = (async () => {
       set({ phase: 'checking', progress: 0, error: null });
       try {
-        const release = await (await fetchOk(FEED, 'application/vnd.github+json')).json();
+        const release = await latestRelease();
         const plan = planRelease(release, { current: app.getVersion(), flavor, arch: process.arch, prefix: PREFIX });
         if (!plan) return set({ phase: manual ? 'latest' : 'idle', version: null });
         const page = plan.page || RELEASES;

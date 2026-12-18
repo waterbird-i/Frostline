@@ -57,4 +57,22 @@ function planRelease(release, { current, flavor, arch, prefix }) {
   };
 }
 
-module.exports = { parseVersion, isNewer, flavorFor, pickAsset, parseSums, planRelease };
+// 最新版跳转的落地页只认本仓库的正式版本标签。
+function tagFromPage(url, tags) {
+  const text = String(url || '').trim();
+  if (!text.startsWith(tags)) return null;
+  const tag = text.slice(tags.length);
+  return tag.startsWith('v') && parseVersion(tag) ? tag : null;
+}
+
+// 由同版 SHA256SUMS 拼出与 API 同构的发布信息。文件名要拼进下载地址，只收普通字符。
+function releaseFromSums(tag, page, prefix, text) {
+  const names = [...parseSums(text).keys()].filter((n) => /^[A-Za-z0-9._-]+$/.test(n));
+  return {
+    tag_name: tag,
+    html_url: page,
+    assets: [...names, 'SHA256SUMS'].map((name) => ({ name, size: 0, browser_download_url: `${prefix}${tag}/${name}` })),
+  };
+}
+
+module.exports = { parseVersion, isNewer, flavorFor, pickAsset, parseSums, planRelease, tagFromPage, releaseFromSums };
