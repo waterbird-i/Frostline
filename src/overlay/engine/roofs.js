@@ -178,7 +178,8 @@ export class Roof {
     const h = this.h;
     for (let i = i0; i <= i1; i++) {
       const w = Math.max(0, 1 - Math.abs(i * CELL - lx) / r);
-      h[i] = Math.min(shape ? cap * shape[i] : cap, h[i] + k * w);
+      const limit = shape ? cap * shape[i] : cap;
+      if (h[i] < limit) h[i] = Math.min(limit, h[i] + k * w);
     }
   }
 
@@ -235,12 +236,12 @@ export class Roof {
     }
   }
 
-  relax(dt, onSpill) {
+  relax(dt, onSpill, rimEnv = null) {
     const h = this.h, n = this.n;
     if (this.flux.length < n) this.flux = new Float32Array(n);
-    // 推雪和沉降共用区间边界，台阶之间只能通过飞出的雪团落雪。
+    // 先做车道内沉降，再由圆角处处理同侧滑移和雪檐崩落。
     for (const span of this.spans) this.relaxSpan(dt, span);
-    if (this.rim && dt > 0) this.rim.step(dt);
+    if (this.rim && dt > 0) this.rim.step(dt, rimEnv);
     // ends: snow can't hang in mid-air
     if (this.kind === 'window') {
       if (h[0] > EDGE_HOLD) { this.spillL += (h[0] - EDGE_HOLD) * CELL; h[0] = EDGE_HOLD; }
@@ -257,10 +258,18 @@ export class Roof {
     this.peak = mx;
   }
 
+  // 两翼达到降雪上限后，仍能托住从更高的台阶滑下来的雪，额外空间向外逐渐收窄。
+  settledCap(i, maxH = this.maxH) {
+    const cap = this.cap ? maxH * this.cap[i] : maxH;
+    if (!this.rim || this.drop[i] || cap <= 0) return cap;
+    const distance = -this.rim.distance(this.colX(i));
+    return cap + Math.max(0, -this.dock.drop - distance * this.slope);
+  }
+
   clampTo(maxH) {
-    const h = this.h, shape = this.cap;
+    const h = this.h;
     for (let i = 0; i < this.n; i++) {
-      const c = shape ? maxH * shape[i] : maxH;
+      const c = this.settledCap(i, maxH);
       if (h[i] > c) h[i] = c;
     }
   }
@@ -286,6 +295,7 @@ export class Ledges {
     this.time += dt;
     this.windows = windows;
     this.clip = env.clip || null;
+    this.workTop = env.workTop ?? env.topLimit ?? 0;
     const seen = new Set();
     const list = [];
     for (const win of windows) {
@@ -336,6 +346,7 @@ export class Ledges {
     }
     // ground: the bottom of the screen, unless something (the Windows taskbar) claims that strip
     const g = this.ground;
+    g.clip = this.clip;
     const gr = env.ground || { x: 0, y: env.H, w: env.W };
     g.x = gr.x; g.y = gr.y; g.z = -1;
     // 切换 Dock 时沿用已有的高度场和雪球。
@@ -381,6 +392,14 @@ export class Ledges {
     const g = this.ground;
     const glx = px - g.x;
     if (glx >= 0 && glx <= g.w) {
+      if (g.rim && y1 >= g.y + g.dock.drop - g.peak - 2) {
+        const s0 = g.rim.sides[0], s1 = g.rim.sides[1];
+        if ((s0.overhang > 0 && glx < s0.edge && glx >= s0.edge - s0.overhang) ||
+            (s1.overhang > 0 && glx > s1.edge && glx <= s1.edge + s1.overhang)) {
+          const cornice = g.rim.corniceHit(glx, y0, y1);
+          if (cornice) return cornice;
+        }
+      }
       if (g.rim && g.spanAt(glx).onDock && y0 > g.rim.base(glx) + 1) return null;
       const sy = g.surfaceY(glx);
       if (y1 >= sy) return { roof: g, lx: glx, sy };

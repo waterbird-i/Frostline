@@ -192,19 +192,16 @@ function pickDir(r) {
 function triggerPlows(reason) {
   const force = reason !== 'timer';
   if (force) for (const p of plows) {
-    if (play.hasMan(p.roof, p.span)) p.checkAgain = true;
+    if (play.hasPlowTarget(p.roof, p.span)) p.checkAgain = true;
   }
   const cands = ledges.list
-    .filter(r => !r.plow && ((force && play.hasMan(r)) ||
+    .filter(r => !r.plow && ((force && play.hasPlowTarget(r)) ||
       (r.maxH >= 2.5 && r.w > 150 && (force || r.mass > 60) && visibleFraction(r) > 0.25)))
-    .sort((a, b) => Number(play.hasMan(b)) - Number(play.hasMan(a)) || a.z - b.z)
+    .sort((a, b) => Number(play.hasPlowTarget(b)) - Number(play.hasPlowTarget(a)) || a.z - b.z)
     .slice(0, 8);
   let delay = 0.15;
   for (const r of cands) {
-    const fullPass = play.hasMan(r);
-    const scale = Math.min(1.3, Math.max(0.82, (r.peak || 0) / 13));
-    if (!fullPass && r.w < 80 * scale + 40) continue;
-    plows.push(new Plow(r, { dir: pickDir(r), scale, delay, speed: 120 + 45 * scale, fullPass }));
+    plows.push(new Plow(r, { dir: pickDir(r), delay, fullPass: true }));
     delay += rand(0.35, 0.7);
   }
   const g = ledges.ground;
@@ -256,10 +253,10 @@ function onDrag(e) {
     resetInput();
   } else if (e.token === S.token) {
     if (e.kind === 'up' && interactive()) {
-      if (e.id === DODO_HIT) dodo.events?.release(e);
+      if (e.id === DODO_HIT) dodo.events?.release(e, ledges);
       else {
         const man = play.release(e, P);
-        if (man && S.settings.dodo && dodo.character === 'dodo') dodo.reactions.invitation = man;
+        if (man && !dodo.events?.perch && S.settings.dodo && dodo.character === 'dodo') dodo.reactions.invitation = man;
       }
     }
     resetInput();
@@ -285,7 +282,8 @@ function onCommand(c) {
       dodo.events.play('exit');
       break;
     case 'dodo': {
-      const result = S.active && !S.suspended && S.settings.dodo && S.clearing <= 0 ? dodo.request() : 'empty';
+      const available = S.active && !S.suspended && S.settings.dodo && S.clearing <= 0;
+      const result = !available ? 'empty' : dodo.events?.perch ? 'perched' : dodo.request();
       api.dodo?.(result);
       break;
     }
@@ -358,7 +356,7 @@ function step(dt, elapsed = dt) {
   const maxWindow = 24 + 22 * S.buryLevel;
   const maxGround = Math.min(GH * 0.08, 64) + (GH * 0.36 - Math.min(GH * 0.08, 64)) * S.buryLevel;
   ledges.sync(raw, dt, {
-    W: S.W, H: S.H, topLimit,
+    W: S.W, H: S.H, topLimit, workTop: menuBar - S.offY,
     radius: api.platform === 'win32' ? 8 : 12,
     maxWindowSnow: maxWindow,
     maxGroundSnow: maxGround,
@@ -459,7 +457,10 @@ function step(dt, elapsed = dt) {
 
   // settle
   for (const r of ledges.list) r.relax(dt, spill);
-  ledges.ground.relax(dt, spill);
+  ledges.ground.relax(dt, spill, {
+    wind,
+    onPowder: (x, y, vx, vy, spread, count) => P.powder(x, y, vx, vy, spread, count, 0),
+  });
 
   // melt-away (Clear / Snooze)
   if (S.clearing > 0) {
@@ -530,7 +531,7 @@ function anythingVisible() {
   if (S.clearing > 0) return true;
   if (play.drag || play.stacks.some(s => play.present(s)) || dodo.busy || dodo.visible) return true;
   if (P.n > 0 || plows.length || S.frost > 0.004 || S.intensity > 0.002) return true;
-  if (ledges.ground.peak > 0.02 || ledges.ground.rim?.sides.some(s => s.slide)) return true;
+  if (ledges.ground.peak > 0.02 || ledges.ground.rim?.sides.some(s => s.chunks.length > 0)) return true;
   for (const r of ledges.list) if (r.peak > 0.02) return true;
   return false;
 }

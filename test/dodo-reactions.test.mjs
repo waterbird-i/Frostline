@@ -356,3 +356,21 @@ test('连贯散步让位、合影时主动投掷，铲车避让期间已出手�
   for (let i = 0; i < 120; i++) tick();
   assert(!d.shot && particles.n > 0);
 });
+
+test('按最高雪柱放大的车在低帧扫过时，伙伴先起跳并等到整车离开', () => {
+  for (const dir of [-1, 1]) for (const depth of [8, 175, 330]) {
+    const { g, d, tick } = desk({ depth, fps: 15 });
+    const car = new Plow(g, { dir, delay: 0, fullPass: true });
+    let crossed = false;
+    for (let n = 0; n < 300; n++) {
+      const a = tick();
+      if (car.done && !a) break;
+      const box = car.bodyBounds();
+      if (car.active && box.left < d.x + 26 && box.right > d.x - 26) {
+        crossed = true;
+        assert.ok(a?.kind === 'dodge' && d.y < box.top);
+      }
+    }
+    assert.ok(car.done && crossed && !d.reactions.current);
+  }
+});

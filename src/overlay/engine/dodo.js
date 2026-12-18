@@ -53,7 +53,7 @@ export class Dodo {
   get busy() { return this.throwTime != null || !!this.shot; }
   get x() { return this.ground.x + this.lx; }
   get y() {
-    if (this.events?.current) return this.events.y;
+    if (this.events?.current || this.events?.perch) return this.events.y;
     if (this.jump?.y != null) return this.jump.y;
     if (this.reactions.current?.y != null) return this.reactions.current.y;
     const g = this.ground;
@@ -235,6 +235,7 @@ export class Dodo {
   inkPose(t = this.throwTime) {
     const original = this.events?.frame;
     if (original) return { original, x: 0, y: 0, air: 0, shadowY: this.y };
+    if (this.events?.perch) return { ...idlePose(0), shadowY: this.y };
     if (this.jump) return jumpPose(this);
     if (this.reactions.current) return this.reactions.pose();
     const p = this.walk ? walkPose(this.walk)
