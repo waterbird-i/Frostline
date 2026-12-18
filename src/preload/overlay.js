@@ -81,6 +81,7 @@ contextBridge.exposeInMainWorld('frost', {
   },
   hit: ({ epoch, id, x, y, half, width, height, token }) => ipcRenderer.send('overlay:hit', { epoch, id, x, y, half, width, height, token }),
   dodo: result => ipcRenderer.send('overlay:dodo', result),
+  frostVisible: visible => ipcRenderer.send('overlay:frost-visible', visible),
   stats: (s) => ipcRenderer.send('overlay:stats', s),
   hideMe: () => ipcRenderer.send('overlay:hide-me'),
   snapshot: (file, dataUrl) => ipcRenderer.send('overlay:snapshot', file, dataUrl),

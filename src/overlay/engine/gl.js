@@ -178,19 +178,6 @@ void main() {
   gl_Position = vec4(a_corner * 2.0 * vec2(1.0, -1.0), 0.0, 1.0);
 }`;
 
-// 霜花缓存：按像素 1:1 取回离屏纹理，保持原混合方式。
-export const FROST_CACHE_VS = `#version 300 es
-layout(location = 0) in vec2 a_corner;
-void main() {
-  gl_Position = vec4(a_corner * 2.0 * vec2(1.0, -1.0), 0.0, 1.0);
-}`;
-export const FROST_CACHE_FS = `#version 300 es
-precision highp float;
-uniform sampler2D u_tex;
-uniform vec2 u_size;
-out vec4 o;
-void main() { o = texture(u_tex, gl_FragCoord.xy / u_size); }`;
-
 // 与承雪面共用上圆角；只清除实体内部，保留沿弧滚下的雪。
 export const DOCK_FS = `#version 300 es
 precision highp float;
@@ -203,49 +190,81 @@ void main() {
   float edge = u_radius - length(d);
   o = vec4(0.0, 0.0, 0.0, smoothstep(-0.5, 0.0, edge));
 }`;
-export const FROST_FS = `#version 300 es
+// 只在尺寸变化时生成纹理。四个通道分别存放霜线噪声、羽纹、冰针和细晶。
+export const FROST_CACHE_FS = `#version 300 es
 precision highp float;
 in vec2 v_p;
 uniform vec2 u_res;
-uniform float u_amount;
-uniform float u_time;
 out vec4 o;
 ${COMMON}
 void main() {
   vec2 p = v_p;
-  float m = min(u_res.x, u_res.y);
-  // nearest corner
-  vec2 c = vec2(p.x < u_res.x * 0.5 ? 0.0 : u_res.x, p.y < u_res.y * 0.5 ? 0.0 : u_res.y);
-  vec2 v = p - c;
-  float r = length(v) / m;
-  vec2 q = min(p, u_res - p) / m;
-  float edgeD = min(q.x, q.y);
-  float n = fbm(p / 85.0);
-  float reach = u_amount * 0.36;
-  float rr = r + (n - 0.5) * 0.14;
-  float cornerMask = 1.0 - smoothstep(reach * 0.62, reach, rr);
-  float edgeReach = u_amount * 0.035;
-  float edgeMask = 1.0 - smoothstep(edgeReach * 0.3, edgeReach + 0.004, edgeD + (n - 0.5) * 0.025);
-  float mask = max(cornerMask, edgeMask * 0.85);
-  if (mask <= 0.002) discard;
-
-  // ice needles radiating from the corner
+  vec2 v = p - step(u_res * 0.5, p) * u_res;
   float ang = atan(v.y, v.x);
   float lr = log(length(v) + 12.0);
   float nd = vnoise(vec2(ang * 34.0, lr * 2.2)) * 0.65 + vnoise(vec2(ang * 90.0, lr * 5.0)) * 0.35;
   float needles = pow(1.0 - abs(nd * 2.0 - 1.0), 12.0);
-  // feathery dendrites
   vec2 wp = p / 26.0 + vec2(fbm(p / 64.0), fbm(p / 64.0 + 7.3)) * 2.2;
   float f = fbm(wp);
   float feathers = pow(1.0 - abs(f * 2.0 - 1.0), 11.0);
   float fine = pow(1.0 - abs(vnoise(p / 2.6 + f * 3.0) * 2.0 - 1.0), 16.0);
-  float dense = 1.0 - smoothstep(0.0, max(reach, 0.001), rr);
-  float haze = 0.05 + 0.20 * dense * dense;
-  float a = mask * (haze + 0.42 * feathers + 0.32 * needles * (0.3 + dense) + 0.12 * fine);
-  vec3 col = mix(vec3(0.78, 0.89, 1.0), vec3(1.0), clamp(feathers + needles * 0.6 + fine, 0.0, 1.0));
-  float g = hash12(floor(p / 2.5));
-  float glint = step(0.994, g) * pow(max(0.0, sin(u_time * (0.8 + g * 2.0) + g * 40.0)), 16.0) * mask;
-  col += glint * 1.2;
-  a = clamp(a + glint * 0.5, 0.0, 0.78);
-  o = vec4(col * a, a);
+  o = vec4(fbm(p / 85.0), feathers, needles, fine);
+}`;
+
+export const FROST_FS = `#version 300 es
+precision highp float;
+in vec2 v_p;
+uniform vec2 u_res;
+uniform sampler2D u_tex;
+uniform bool u_cached;
+uniform float u_amount;
+uniform float u_spread;
+uniform float u_thaw;
+uniform float u_time;
+out vec4 o;
+${COMMON}
+void main() {
+  vec2 uv = v_p / u_res;
+  vec4 ice = u_cached ? texture(u_tex, vec2(uv.x, 1.0 - uv.y)) : vec4(vnoise(v_p / 85.0), 0.25, 0.1, 0.1);
+  float n = ice.r - 0.5;
+  vec2 q = min(v_p, u_res - v_p) / min(u_res.x, u_res.y);
+  float r = length(q) + n * 0.14;
+  float edge = min(q.x, q.y);
+  float reach = u_amount * 0.36;
+  float cornerMask = 1.0 - smoothstep(reach * 0.62, reach, r);
+  float edgeMask = 1.0 - smoothstep(u_amount * 0.0105, u_amount * 0.035 + 0.004, edge + n * 0.025);
+  float mask = max(cornerMask, edgeMask * 0.85) * smoothstep(0.0, 0.1, u_amount);
+  float dense = 1.0 - smoothstep(0.0, reach, r);
+  float lace = mask * (0.05 + 0.20 * dense * dense + 0.42 * ice.g + 0.32 * ice.b * (0.3 + dense) + 0.12 * ice.a);
+
+  // 边界在四角略微向内弯，最后一层薄雾越过中央时完整封口。
+  vec2 d = abs(2.0 * uv - 1.0);
+  float depth = 1.0 - mix(max(d.x, d.y), length(d) * 0.7071, 0.42);
+  float front = u_spread * 1.27 - 0.135 - depth + n * 0.16 + 0.024 * ice.g;
+  float sheet = smoothstep(-0.05, 0.05, front);
+  float rim = 1.0 - smoothstep(0.0, 0.105, abs(front));
+  float outer = 1.0 - smoothstep(0.0, 0.46, edge);
+  float surface = 0.58 + 0.105 * outer + n * 0.085 + (0.11 + 0.18 * outer) * ice.g + 0.075 * ice.a;
+  float bloom = sheet * surface + rim * (0.52 * ice.g + 0.2 * ice.b + 0.13 * ice.a);
+  float a = max(lace, bloom * smoothstep(0.0, 0.05, u_spread));
+  if (a <= 0.001) discard;
+
+  // 使用裁剪区域的实际长宽计算圆形融化边界，首尾收敛噪声，四角最后消失。
+  float radius = length(v_p * 2.0 - u_res) / length(u_res);
+  float wave = radius - u_thaw + n * 0.14 * u_thaw * (1.0 - u_thaw) * 4.0;
+  float wet = 0.0;
+  if (u_thaw > 0.0) {
+    a *= smoothstep(-0.009, 0.009, wave);
+    wet = 1.0 - smoothstep(0.0, 0.026, abs(wave));
+  }
+  vec3 col = mix(vec3(0.77, 0.88, 0.99), vec3(1.0), clamp(ice.g + ice.b * 0.45 + ice.a + wet * 0.7, 0.0, 1.0));
+  if (u_time >= 0.0) {
+    float g = hash12(floor(v_p / 2.5));
+    float phase = hash12(floor(v_p / 2.5) + 7.3);
+    float glint = step(0.994, g) * pow(max(0.0, sin(u_time * (0.8 + phase * 2.0) + phase * 40.0)), 16.0);
+    col += glint * 0.32;
+    a += glint * min(a, 0.35);
+  }
+  a = min(a, 0.78);
+  o = vec4(min(col, vec3(1.0)) * a, a);
 }`;

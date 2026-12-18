@@ -9,7 +9,9 @@ import { SnowPlay } from './engine/snowplay.js';
 import { Dodo } from './engine/dodo.js';
 import { DodoEvents, originalClips } from './engine/dodoEvents.js';
 import { FramePacer, WindowPoller, windowsChanged } from './framePacer.js';
+import { Frost, FROZEN_FPS, foregroundFullscreen } from './frost.js';
 
+const ice = new Frost();
 const api = window.frost;
 const canvas = document.getElementById('c');
 
@@ -23,7 +25,8 @@ const S = {
   bury: 0,               // seconds of blizzard left
   buryLevel: 0,          // 0..1, raises how deep snow may get
   clearing: 0,           // seconds of melt-away left
-  frost: 0,
+  get frost() { return ice.amount; },
+  set frost(value) { ice.amount = value; },
   spawnAcc: [0, 0, 0],
   cursor: null,
   suspended: false,
@@ -111,6 +114,7 @@ function screenArea() {
   }
   const bars = api.taskbars ? api.taskbars() : [];
   const fullscreen = bars.length > 0 && bars.every((t) => !t.topmost);
+  S.taskbarHidden = fullscreen;
   let x0 = Math.max(0, wa.x - b.x - S.offX), y0 = Math.max(0, wa.y - b.y - S.offY);
   let x1 = Math.min(S.W, wa.x + wa.width - b.x - S.offX), y1 = Math.min(S.H, wa.y + wa.height - b.y - S.offY);
   // a work area that doesn't fit this display (stale display data) is no use: take the whole display
@@ -316,6 +320,7 @@ function onCommand(c) {
     case 'bury':
       S.active = true;
       S.bury = 22;
+      ice.stormSuppressed = false;
       S.plowAt = 0;
       S.buryLevel = 1;
       S.clearing = 0;
@@ -549,14 +554,12 @@ function step(dt, elapsed = dt) {
   // once the ground is plowed after a blizzard, let the max depth relax back
   if (S.buryLevel > 0 && S.bury <= 0 && ledges.ground.peak < 60 && !plows.length) S.buryLevel = Math.max(0, S.buryLevel - dt * 0.2);
 
-  // frost
-  let frostTarget = 0;
-  if (set.frost !== false && S.active) {
-    frostTarget = Math.max(idle * 0.85, S.bury > 0 ? 0.55 : S.buryLevel * 0.3);
+  ice.step(elapsed, S, S.taskbarHidden || foregroundFullscreen(raw, S.W, S.H));
+  S.input = false;
+  if (ice.visible !== S.frostVisible) {
+    S.frostVisible = ice.visible;
+    api.frostVisible?.(ice.visible);
   }
-  if (S.clearing > 0) frostTarget = 0;
-  const fk = frostTarget > S.frost ? 1 - Math.exp(-dt / (S.bury > 0 ? 5 : 28)) : 1 - Math.exp(-dt / 1.4);
-  S.frost += (frostTarget - S.frost) * fk;
 }
 
 function anythingVisible() {
@@ -576,6 +579,14 @@ function needsHighRefresh(cursor, windows) {
     S.leaving || S.intro > 0 || S.bury > 0 || S.clearing > 0 || plows.length || play.stacks.some(s => s.fall) ||
     companions.some(d => d.events?.grab || d.events?.air || d.busy || d.walking || d.jump || d.reactions.current ||
       (d.events?.current && d.events.current.name !== 'idle'));
+}
+
+function renderScene() {
+  renderer.render({
+    windows: ledges.windows, roofs: ledges.list, ground: ledges.ground, plows, play, companions, P,
+    frost: S.frost, spread: ice.spread, thaw: ice.thaw, battery: S.settings.quality === 'battery',
+    time: S.time, clip: ledges.clip,
+  });
 }
 
 function frame(ts) {
@@ -598,6 +609,7 @@ function frame(ts) {
       companions.every(d => (!d.events?.current || d.events.current.name === 'idle') &&
         !d.busy && !d.walk && !d.jump && !d.reactions.current) &&
       ledges.list.every(r => r.peak <= 0.02 && Math.abs(r.vx) + Math.abs(r.vy) < 1)) return;
+  if (ice.frozen && !repaint && !S.input && S.acc < 1 / FROZEN_FPS) return;
   if (q.cap && !pacer.due(ts)) return;
   const elapsed = S.acc;
   dt = Math.min(elapsed, 1 / 15);
@@ -610,9 +622,14 @@ function frame(ts) {
 
   // 静止停靠不持续提频，窗沿变化或任一伙伴互动时立即绘制。
   const cursor = S.cursor, windows = ledges.windows;
-  step(dt, elapsed);
+  // 铺满后减少绘制，物理仍按小步长推进，避免积雪和铲车变慢。
+  if (ice.frozen && elapsed > 1 / 15) {
+    const half = Math.min(elapsed / 2, 1 / 15);
+    step(half, elapsed / 2);
+    step(half, elapsed / 2);
+  } else step(dt, elapsed);
   if (q.cap || pacer.due(ts, needsHighRefresh(cursor, windows))) {
-    renderer.render({ windows: ledges.windows, roofs: ledges.list, ground: ledges.ground, plows, play, companions, P, frost: S.frost, time: S.time, clip: ledges.clip });
+    renderScene();
     repaint = false;
     S.fpsFrames++;
   }
@@ -687,6 +704,8 @@ async function boot() {
   dark.character = 'dodo';
   S.active = init.runtime.active;
   S.idleSec = init.idle || 0;
+  S.awake = init.awake;
+  S.frostPreview = init.frostPreview;
   S.lastDevicePR = window.devicePixelRatio || 1;
   renderer.light = 0.5;
   if (!S.active) S.intro = 0;
@@ -722,10 +741,14 @@ async function boot() {
     repaint = true;
     start();
   });
-  api.on('overlay:idle', (sec) => {
+  api.on('overlay:idle', sample => {
     const wasIdle = idleFactor() > 0;
-    S.idleSec = sec;
-    if (idleFactor() > 0 || wasIdle || (S.active && play.stacks.length)) start();
+    const { idle, awake, input } = typeof sample === 'number' ? { idle: sample } : sample;
+    S.input ||= input ?? (idle < S.idleSec);
+    S.idleSec = idle;
+    S.awake = awake;
+    if (S.input && ice.visible) repaint = true;
+    if (idleFactor() > 0 || wasIdle || ice.visible || S.frostPreview || (S.active && play.stacks.length)) start();
   });
   api.on('overlay:display', (d) => {
     resetInput();
@@ -740,11 +763,11 @@ async function boot() {
 
   // debugging hook (DevTools): window.__frost
   window.__frost = {
-    S, ledges, play, dodo, companions, stroke, P, get plows() { return plows; }, command: onCommand,
+    S, ice, ledges, play, dodo, companions, stroke, P, get plows() { return plows; }, command: onCommand,
     // deterministic fast-forward for visual testing (works even when rAF is throttled)
     advance(seconds, dt = 1 / 60) {
       for (let t = 0; t < seconds; t += dt) step(dt);
-      renderer.render({ windows: ledges.windows, roofs: ledges.list, ground: ledges.ground, plows, play, companions, P, frost: S.frost, time: S.time, clip: ledges.clip });
+      renderScene();
       publishHit();
       return { n: P.n, roofs: ledges.list.map((r) => +(r.peak || 0).toFixed(1)), ground: +(ledges.ground.peak || 0).toFixed(1), plows: plows.length };
     },

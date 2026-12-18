@@ -51,6 +51,8 @@ You can replay the animations offline without using up any snow on your desktop.
 
 Drag either the black or the white dodo to the top edge of a Finder or editor window and let go. Leave enough room above the window for dodo to stand. Both can share a ledge and follow it as you move or resize the window, even without snow. Drag one to another window or release it in open space to land on the ground or the Dock. Closing, minimizing, or covering the perch also sends dodo back down.
 
+With 「设置 → 离开时屏幕结霜」 (Settings → Frost while away) on, frost grows inward from the corners and edges once your idle threshold passes. It covers the screen in about 10 minutes. Move the mouse, click, or press a key and the frost melts outward from the center of each display. Blizzards alone only frost the edges. Frost also stays at the edges when Xueqi detects a full-screen app or when an app on macOS keeps the display awake.
+
 <details>
 <summary>Click-through behavior, clearing snow, and folder icons</summary>
 

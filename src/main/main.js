@@ -5,6 +5,7 @@ const {
 const path = require('path');
 const { BallHit, isDodo } = require('./ball-hit');
 const { measureDock } = require('./dock');
+const { IdleMonitor } = require('./idle-monitor');
 const { Store } = require('./store');
 const DEFAULTS = require('../shared/defaults');
 const { FolderCustomizer } = require('./folders');
@@ -160,9 +161,9 @@ function createOverlay(display) {
   win.on('hide', () => invalidate(o));
   win.on('blur', () => invalidate(o));
   win.on('unresponsive', () => invalidate(o));
-  win.webContents.on('render-process-gone', () => { hit.drop(o); o.epoch++; });
+  win.webContents.on('render-process-gone', () => { hit.drop(o); o.epoch++; watchFrost(o, false); });
   win.webContents.on('did-start-navigation', () => hit.drop(o));
-  win.on('closed', () => { hit.drop(o); overlays.delete(display.id); });
+  win.on('closed', () => { hit.drop(o); overlays.delete(display.id); watchFrost(o, false); });
 }
 
 function syncOverlays() {
@@ -444,13 +445,17 @@ function tick() {
   }
 }
 
-let lastIdle = -1;
-function idleTick() {
-  const s = powerMonitor.getSystemIdleTime();
-  if (s !== lastIdle) {
-    lastIdle = s;
-    broadcast('overlay:idle', s);
-  }
+const frostPreview = process.env.XQ_FROST_PREVIEW === '1' && app.commandLine.hasSwitch('user-data-dir');
+const idleMonitor = new IdleMonitor(require('../native/idle'), () => powerMonitor.getSystemIdleTime(),
+  sample => broadcast('overlay:idle', sample), frostPreview);
+
+function watchFrost(o, visible) {
+  o.frostVisible = visible;
+  refreshIdleRate();
+}
+
+function refreshIdleRate() {
+  idleMonitor.schedule([...overlays.values()].some(item => item.frostVisible) && !suspended.size);
 }
 
 // ------------------------------------------------------------------ IPC
@@ -485,9 +490,14 @@ function registerIpc() {
       settings: settings.all(),
       runtime: runtimeState(),
       platform: process.platform,
-      idle: powerMonitor.getSystemIdleTime(),
+      ...idleMonitor.sample(),
+      frostPreview,
       firstRun: !!state.get('firstRun'),
     };
+  });
+  ipcMain.on('overlay:frost-visible', (e, visible) => {
+    const o = overlayFor(e.sender);
+    if (o) watchFrost(o, visible === true);
   });
   ipcMain.on('overlay:stats', (e, s) => {
     const o = overlayFor(e.sender);
@@ -616,14 +626,14 @@ app.whenReady().then(() => {
   screen.on('display-removed', syncOverlays);
   screen.on('display-metrics-changed', syncOverlays);
   for (const [stop, restart] of [['suspend', 'resume'], ['lock-screen', 'unlock-screen'], ['user-did-resign-active', 'user-did-become-active']]) {
-    powerMonitor.on(stop, () => { suspended.add(stop); resetInput(); });
-    powerMonitor.on(restart, () => { suspended.delete(stop); command('resume'); });
+    powerMonitor.on(stop, () => { suspended.add(stop); idleMonitor.schedule(false); resetInput(); });
+    powerMonitor.on(restart, () => { suspended.delete(stop); refreshIdleRate(); command('resume'); });
   }
 
   setInterval(tick, 1000);
   updater.start();
   if (DEV) devRemote();
-  setInterval(idleTick, 1500);
+  idleMonitor.schedule(false);
 
   if (state.get('firstRun') || DEV) {
     setTimeout(showPanel, 900);
