@@ -677,28 +677,99 @@ function maxSlope(h) {
   return h.reduce((max, v, i) => i ? Math.max(max, Math.abs(v - h[i - 1]) / CELL) : 0, 0);
 }
 
-// 与 Rust 版共用 1400×800 地面场景，60 Hz、1500 DIP/s，300 到 900 往返，停一秒再起笔。
-test('厚雪分笔扫开、薄雪一笔扫净，逐帧沉降时扫痕坡度不超过 0.5', () => {
-  for (const [depth, expected] of [[4, [0]], [8, [0]], [40, [16, 6.4, 0]], [80, [32, 12.8, 4.8]]]) {
+// 与 Rust 版共用 1400×800 地面，60 Hz、1500 DIP/s，每笔后沉降 60 帧。
+function sweepPass({ stroke, play, p, roof }, width, pass, settle = true) {
+  const dt = 1 / 60, frames = width / 25;
+  let peak = 0;
+  for (let i = 0; i <= frames + 60; i++) {
+    const x = 600 + (pass % 2 ? 1 : -1) * (i * 25 - width / 2);
+    stroke.sample(i <= frames ? { x, y: 795 } : null, dt, play, p);
+    peak = Math.max(peak, maxSlope(roof.h));
+    p.step(dt, { W: play.width, H: play.height, wind: 0, ledges: play.ledges });
+    if (settle) roof.relax(dt, () => {});
+  }
+  assert.equal(play.stacks.length, 0);
+  assert.equal(p.counts[T.CLUMP], 0);
+  return { peak, center: roof.heightAt(600) };
+}
+
+test('600 点长划保持首笔剖面，薄雪一笔扫净，厚雪按六成、八成、整列分笔扫开', () => {
+  for (const [depth, expected] of [[4, [0]], [8, [0]], [40, [16, 3.2, 0]], [80, [32, 6.4, 0]]]) {
     for (const settle of [false, true]) {
-      const { play, p, stroke, roof } = rink();
-      roof.h.fill(depth);
-      const dt = 1 / 60;
-      for (const [pass, remaining] of expected.entries()) {
-        const label = JSON.stringify({ depth, pass, settle });
-        for (let i = 0; i <= 24 + 60; i++) {
-          const x = pass % 2 ? 900 - i * 25 : 300 + i * 25;
-          stroke.sample(i <= 24 ? { x, y: 795 } : null, dt, play, p);
-          assert.ok(maxSlope(roof.h) <= 0.50001, label);
-          p.step(dt, { W: play.width, H: play.height, wind: 0, ledges: play.ledges });
-          if (settle) roof.relax(dt, () => {});
+      const scene = rink();
+      scene.roof.h.fill(depth);
+      for (const [index, remaining] of expected.entries()) {
+        const label = JSON.stringify({ depth, index, settle });
+        const { peak, center } = sweepPass(scene, 600, index + 1, settle);
+        if (index < 2) assert.ok(peak <= (index + 1) * 0.5 + 1e-5, label);
+        if (settle && !index && depth >= 40) {
+          assert.ok(Math.abs(center - (depth === 40 ? 16.006 : 32.011)) < 0.001, label);
+          assert.equal(peak, 0.5, label);
         }
-        const center = roof.h.slice(480 / CELL, 720 / CELL + 1);
-        assert.ok(center.every(h => Math.abs(h - remaining) < (settle ? 0.1 : 0.001)), label);
-        assert.equal(play.stacks.length, 0, label);
-        assert.equal(p.counts[T.CLUMP], 0, label);
+        const middle = scene.roof.h.slice(480 / CELL, 720 / CELL + 1);
+        assert.ok(middle.every(h => Math.abs(h - remaining) < (settle ? 0.15 : 0.001)), label);
       }
     }
+  }
+});
+
+test('150 和 200 点短划往返三笔能扫开厚雪，第三笔只保留自然沉降', () => {
+  for (const depth of [40, 80]) for (const width of [150, 200]) {
+    const scene = rink();
+    scene.roof.h.fill(depth);
+    const first = sweepPass(scene, width, 1);
+    const second = sweepPass(scene, width, 2);
+    const third = sweepPass(scene, width, 3);
+    assert.ok(first.peak <= 0.50001 && first.center >= depth * 0.4);
+    assert.ok(second.peak <= 1.00001 && second.center <= depth * 0.2);
+    assert.ok(third.peak > 1 && maxSlope(scene.roof.h) < 1);
+    assert.ok(third.center <= (depth === 40 ? 3 : 8));
+  }
+});
+
+test('连击按列升级，同一笔中三级之间平滑过渡，空帧超过三秒后重置', () => {
+  const { stroke, play, p, roof, move } = rink();
+  function pass(end, gap) {
+    stroke.sample(null, gap, play, p);
+    // 还原平地，单独观察各列连击等级的影响。
+    roof.h.fill(80);
+    for (let x = 200; x <= end; x += 25) move(x, 1 / 60);
+    return [400, 700, 1000].map(x => roof.heightAt(x));
+  }
+  assert.deepEqual(pass(550, 1), [32, 80, 80]);
+  assert.deepEqual(pass(850, 1), [16, 32, 80]);
+  assert.deepEqual(pass(1200, 1), [0, 16, 32]);
+  for (const edge of [572.5, 872.5]) {
+    const span = roof.h.slice((edge - 30) / CELL, (edge + 5) / CELL);
+    assert.ok(span.at(-1) - span[0] > 15 && maxSlope(span) < 0.81);
+  }
+  assert.deepEqual(pass(1200, 3.1), [32, 32, 32]);
+});
+
+test('连击从每列最后一次触达计时，恰好三秒仍有效', () => {
+  for (const gap of [3, 3.001]) {
+    const { stroke, play, p, roof, move } = rink();
+    roof.h.fill(80);
+    move(300, 0.2);
+    move(900, 0.2);
+    move(300, 0.2);
+    stroke.sample(null, gap - 0.4, play, p);
+    roof.h.fill(80);
+    move(300, 0.2);
+    move(900, 0.2);
+    assert.equal(roof.heightAt(600), gap === 3 ? 16 : 32);
+  }
+});
+
+test('暂停交互时没有采样，恢复后的首笔仍按帧时间判断连击是否过期', () => {
+  const { stroke, play, p, roof } = rink();
+  for (const [time, expected] of [[1, 32], [2, 16], [6, 32]]) {
+    stroke.reset();
+    roof.h.fill(80);
+    for (let i = 0; i <= 24; i++) {
+      stroke.sample({ x: 300 + 25 * i, y: 795 }, 1 / 60, play, p, time + i / 60);
+    }
+    assert.equal(roof.heightAt(600), expected);
   }
 });
 
@@ -728,7 +799,7 @@ test('同笔折返和沉降不会重置额度，抬手后按新雪深计算', ()
   assert.equal(roof.heightAt(600), 24);
   stroke.reset();
   for (let i = 0; i <= 24; i++) move(300 + 25 * i, 1 / 60);
-  assert.ok(Math.abs(roof.heightAt(600) - 9.6) < 1e-4);
+  assert.ok(Math.abs(roof.heightAt(600) - 4.8) < 1e-4);
 });
 
 test('短快划两端渐浅，扫过厚雪上部时不会断成多个深坑', () => {

@@ -47,7 +47,11 @@ function followsRoll(run, prev, cur) {
 }
 
 export class Stroke {
-  constructor() { this.reset(); }
+  constructor() {
+    this.time = 0;
+    this.sweepHistory = new WeakMap();
+    this.reset();
+  }
 
   reset() {
     this.cursor = null;
@@ -66,7 +70,10 @@ export class Stroke {
     this.carry = 0;
   }
 
-  sample(pos, dt, scene, particles) {
+  sample(pos, dt, scene, particles, frameTime) {
+    // 帧时间包含暂停交互的间隔。模拟桌面按采样时间推进，空帧也计时。
+    if (Number.isFinite(frameTime)) this.time = frameTime;
+    else if (Number.isFinite(dt) && dt > 0) this.time += dt;
     if (!pos || !(dt > 0) || dt > 0.25 || !scene.inside(pos.x, pos.y)) {
       this.reset();
       return null;
@@ -119,7 +126,7 @@ export class Stroke {
       trail.length = 0;
       this.starting = true;
     }
-    trail.push({ prev, cur, dt, length });
+    trail.push({ prev, cur, dt, length, time: this.time });
     if (this.starting) {
       if (!length && trail.length < MAX_SAMPLES) return cur;
       const first = trail[0];
@@ -173,7 +180,7 @@ export class Stroke {
     this.starting = false;
   }
 
-  paint({ prev, cur, dt, length }, fast, scene, particles) {
+  paint({ prev, cur, dt, length, time }, fast, scene, particles) {
     const dx = cur.x - prev.x, dy = cur.y - prev.y;
     const speed = Math.hypot(cur.vx, cur.vy);
     const horizontal = Math.abs(dx) >= 1.6 * Math.abs(dy);
@@ -188,7 +195,7 @@ export class Stroke {
     const stride = Math.max(STRIDE, span / 2048);
     const frac = fast ? Math.min(SWEEP_HIGH, Math.max(SWEEP_LOW, (Math.max(speed, length / dt) - EXIT_SWEEP) / SWEEP_SCALE)) : 0;
     const roofs = [scene.ledges.ground, ...scene.ledges.list];
-    if (fast) this.sweeps ??= new Map(roofs.map(r => [r, new Sweep(r)]));
+    if (fast) this.sweeps ??= new Map(roofs.map(r => [r, new Sweep(r, this.sweepHistory)]));
     for (let d = stride - this.carry; d <= span + 1e-7; d += stride) {
       const x = prev.x + dx * d / span, y = prev.y + dy * d / span;
       let roof = roofs.find(r => scene.onSnow(r, x - r.x, y, fast));
@@ -199,8 +206,8 @@ export class Stroke {
       const lx = x - roof.x;
       if (fast) {
         let sweep = this.sweeps.get(roof);
-        if (!sweep) this.sweeps.set(roof, sweep = new Sweep(roof));
-        sweep.touch(roof, lx, y, frac, scene);
+        if (!sweep) this.sweeps.set(roof, sweep = new Sweep(roof, this.sweepHistory));
+        sweep.touch(roof, lx, y, frac, scene, time);
         continue;
       }
       if (this.run?.roof !== roof) this.run = { roof, dir, level: cur.y, distance: 0, stack: null };

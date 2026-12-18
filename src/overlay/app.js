@@ -362,7 +362,7 @@ function onCommand(c) {
 }
 
 // ------------------------------------------------------------------ simulation step
-function step(dt, elapsed = dt) {
+function step(dt, elapsed = dt, frameTime) {
   S.time += dt;
   const t = S.time;
   const q = quality();
@@ -412,7 +412,7 @@ function step(dt, elapsed = dt) {
       S.cursor = c;
     } else {
       if (play.drag) play.move(c);
-      S.cursor = stroke.sample(c, elapsed, play, P);
+      S.cursor = stroke.sample(c, elapsed, play, P, frameTime);
     }
   } else S.cursor = null;
 
@@ -622,12 +622,13 @@ function frame(ts) {
 
   // 静止停靠不持续提频，窗沿变化或任一伙伴互动时立即绘制。
   const cursor = S.cursor, windows = ledges.windows;
+  const frameTime = ts / 1000;
   // 铺满后减少绘制，物理仍按小步长推进，避免积雪和铲车变慢。
   if (ice.frozen && elapsed > 1 / 15) {
     const half = Math.min(elapsed / 2, 1 / 15);
-    step(half, elapsed / 2);
-    step(half, elapsed / 2);
-  } else step(dt, elapsed);
+    step(half, elapsed / 2, frameTime - elapsed / 2);
+    step(half, elapsed / 2, frameTime);
+  } else step(dt, elapsed, frameTime);
   if (q.cap || pacer.due(ts, needsHighRefresh(cursor, windows))) {
     renderScene();
     repaint = false;

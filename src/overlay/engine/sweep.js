@@ -1,12 +1,37 @@
 import { CELL } from './roofs.js';
 
 const SWEEP_RADIUS = 24, SWEEP_LOOKAHEAD = 15;
-const SWEEP_MIN = 8, SWEEP_SHARE = 0.6;
-const SWEEP_TAPER = 30, SWEEP_SLOPE = 0.5;
+const SWEEP_MIN = 8, SWEEP_REPEAT_SEC = 3, SWEEP_TAPER = 30, SWEEP_BLEND = 30;
+const SWEEP_SHARE = [0.6, 0.8, 1], SWEEP_SLOPE = [0.5, 1, Infinity];
 
 function smoothstep(t) {
   t = Math.max(0, Math.min(1, t));
   return t * t * (3 - 2 * t);
+}
+
+function stepLimit(a, b) {
+  return SWEEP_SLOPE[Math.min(a.level, b.level)] * CELL;
+}
+
+function cutDepth(col, h, level, taper) {
+  return Math.min(col.best[level], Math.max(SWEEP_MIN, h * SWEEP_SHARE[level]) * taper);
+}
+
+function blendedDepth(cols, i, h, first, last) {
+  const col = cols[i], end = Math.min(i - first, last - i) * CELL;
+  const taper = smoothstep(end / SWEEP_TAPER);
+  const full = cutDepth(col, h, col.level, taper);
+  if (!col.level) return full;
+  // 交界处只收浅高等级一侧，初次扫过的雪柱仍受首笔额度保护。
+  const radius = Math.floor(SWEEP_BLEND / CELL);
+  let depth = full;
+  for (let j = Math.max(first, i - radius); j <= Math.min(last, i + radius); j++) {
+    if (cols[j].level >= col.level) continue;
+    const low = cutDepth(col, h, cols[j].level, taper);
+    const t = smoothstep(Math.abs(i - j) * CELL / SWEEP_BLEND);
+    depth = Math.min(depth, low + (full - low) * t);
+  }
+  return depth;
 }
 
 // 雪面被扫低后，允许沿同一段可见积雪接续，不能越过遮挡。
@@ -23,14 +48,17 @@ export function continuesSweep(roof, x, y, dir, scene) {
 
 // 一笔只记每列最强的一次命中。起笔时的雪深和已扣量独立于后续沉降、折返。
 export class Sweep {
-  constructor(roof) {
+  constructor(roof, history) {
+    this.hits = history.get(roof) ?? [];
+    if (this.hits.length > roof.n) this.hits.length = roof.n;
+    history.set(roof, this.hits);
     this.initial = roof.h.slice();
     this.columns = [];
     this.first = roof.n;
     this.last = -1;
   }
 
-  touch(roof, lx, y, frac, scene) {
+  touch(roof, lx, y, frac, scene, time) {
     if (roof.n > this.initial.length) {
       const expanded = roof.h.slice();
       expanded.set(this.initial);
@@ -47,12 +75,26 @@ export class Sweep {
         if (!scene.snowVisible(roof, x, y)) break;
         const h = this.initial[i], distance = Math.abs(x - lx);
         const weight = distance <= CELL / 2 ? 1 : smoothstep(1 - distance / SWEEP_RADIUS);
-        const depth = h * (h <= SWEEP_MIN ? 1 : frac) * weight;
-        if (!depth) continue;
-        const col = this.columns[i] ??= { best: 0, taken: 0, cap: Math.max(SWEEP_MIN, SWEEP_SHARE * h) };
-        if (depth <= col.best) continue;
-        col.best = depth;
-        col.y = y;
+        if (!h || !weight) continue;
+        const hit = this.hits[i] ??= { lastSweep: -Infinity, streak: 0 };
+        let col = this.columns[i];
+        if (!col) {
+          hit.streak = time - hit.lastSweep <= SWEEP_REPEAT_SEC + 1e-9
+            ? Math.min(hit.streak + 1, SWEEP_SHARE.length) : 1;
+          col = this.columns[i] = { level: hit.streak - 1, best: [0, 0, 0], taken: 0 };
+        }
+        hit.lastSweep = time;
+        // 低等级的命中量留给交界处插值。相同速度下，连划可以取足本级额度。
+        let changed = false;
+        for (let level = 0; level <= col.level; level++) {
+          const strength = h <= SWEEP_MIN ? 1 : Math.min(1, frac * (SWEEP_SHARE[level] / SWEEP_SHARE[0]));
+          const depth = h * strength * weight;
+          if (depth <= col.best[level]) continue;
+          col.best[level] = depth;
+          if (level === col.level) col.y = y;
+          changed = true;
+        }
+        if (!changed) continue;
         this.first = Math.min(this.first, i);
         this.last = Math.max(this.last, i);
         this.dirty = true;
@@ -78,17 +120,19 @@ export class Sweep {
   }
 
   cut(roof, first, last, particles, vx) {
-    const cols = this.columns, step = SWEEP_SLOPE * CELL;
+    const cols = this.columns;
     // 收笔位置随指针推进。厚雪需要更长的缓坡，从两端往里抬高目标雪面，绝不加深。
     for (let i = first; i <= last; i++) {
       const col = cols[i];
-      const end = Math.min(i - first, last - i) * CELL;
-      const depth = Math.min(col.best, col.cap * smoothstep(end / SWEEP_TAPER));
+      const depth = blendedDepth(cols, i, this.initial[i], first, last);
       // 沉降时同时守住起笔雪深的下限和本笔剩余额度。
       col.target = Math.max(this.initial[i], roof.h[i] + col.taken) - depth;
-      if (i > first) col.target = Math.max(col.target, cols[i - 1].target - step);
+      if (i > first) col.target = Math.max(col.target, cols[i - 1].target - stepLimit(col, cols[i - 1]));
     }
-    for (let i = last - 1; i >= first; i--) cols[i].target = Math.max(cols[i].target, cols[i + 1].target - step);
+    for (let i = last - 1; i >= first; i--) {
+      const col = cols[i], next = cols[i + 1];
+      col.target = Math.max(col.target, next.target - stepLimit(col, next));
+    }
     let mass = 0;
     for (let i = first; i <= last; i++) {
       const col = cols[i], x = roof.colX(i);

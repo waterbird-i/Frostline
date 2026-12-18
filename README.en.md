@@ -22,7 +22,7 @@ Wait for snow to settle on a window ledge or along the bottom of the screen. For
 
 **Glide the pointer slowly across the snow in a horizontal line. No clicking needed.** The ball grows as it rolls, leaving thinner snow behind.
 
-Swipe quickly to uncover part of the screen. One swipe can clear a thin layer or remove up to about 60% of a deep drift, leaving gentle slopes at both ends. Pause briefly, then swipe again to clear more.
+Swipe quickly to uncover part of the screen. The first swipe can clear a thin layer or remove up to about 60% of a deep drift, leaving gentle slopes at both ends. Swipe over the same spot again within 3 seconds to remove up to 80% of the remaining snow. A third quick swipe can clear the rest. Pausing for more than 3 seconds resets the sequence.
 
 ![Left to right, a dashed blue ring appears around a snowball under the pointer, the third ball hovers over its drop target, and the finished snowman wears a hat and scarf.](docs/stacking.webp)
 
