@@ -85,7 +85,7 @@ export class Particles {
     }
   }
 
-  clump(x, y, vx, vy, mass, z = 0) {
+  clump(x, y, vx, vy, mass, z = 0, redeposit = true) {
     // split big masses into several chunks so it reads as crumbling snow
     if (this.counts[T.CLUMP] > 2600) return;
     let left = mass;
@@ -99,7 +99,7 @@ export class Particles {
       this.y[i] = y + (Math.random() - 0.5) * 3;
       this.vx[i] = vx + (Math.random() - 0.5) * 40;
       this.vy[i] = vy + (Math.random() - 0.5) * 30;
-      this.mass[i] = m;
+      this.mass[i] = redeposit ? m : 0;
       this.size[i] = Math.min(10, Math.max(2.6, Math.sqrt(m) * 1.25));
       this.rot[i] = Math.random() * 6.28;
       this.vrot[i] = (Math.random() - 0.5) * 8;
@@ -203,7 +203,7 @@ export class Particles {
         if (this.vy[i] > 0) {
           const hit = ledges.hit(nx, y, ny);
           if (hit) {
-            hit.roof.deposit(hit.lx, this.mass[i], Math.max(4, this.size[i] * 1.2));
+            if (this.mass[i] > 0) hit.roof.deposit(hit.lx, this.mass[i], Math.max(4, this.size[i] * 1.2));
             const pz = hit.roof.kind === 'ground' ? 0 : hit.roof.depth;
             const visible = hit.roof.kind === 'ground' || !ledges.occluded(nx, hit.sy - 1, hit.roof.z);
             if (visible) this.powder(nx, hit.sy - 1, this.vx[i] * 0.15, -40, 60 + this.size[i] * 6, 2 + ((this.size[i] / 2) | 0), pz);

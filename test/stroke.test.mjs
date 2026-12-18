@@ -673,29 +673,111 @@ test('深雪离开再落下 · 雪面上方移动不再取雪，换三处仍可�
   assert.equal(p.n, 0);
 });
 
-test('快扫按笔浅削，深浅、指针高度、采样率与折返重叠不改变取雪上限', () => {
-  for (const h of [12, 65, 145]) for (const fps of [15, 60, 120]) for (const depth of [1, h - 1]) {
-    const { play, stroke, roof, p, mass, verify } = rink();
-    roof.h.fill(h);
-    const before = mass();
-    const pass = dir => {
-      for (let i = dir > 0 ? 0 : 1; i <= fps; i++) {
-        const x = dir > 0 ? 200 + i * 750 / fps : 950 - i * 750 / fps;
-        stroke.sample({ x, y: roof.y - h + depth }, 1 / fps, play, p);
+// 57347c13 的等速横划。瞬时速度始终不低于平滑速度，按原版步长逐列重放。
+function originalSweep({ play, roof }, start, distance, speed, y) {
+  const frac = Math.min(0.75, Math.max(0.045, (speed - 310) / 1550));
+  let taken = 0;
+  for (let d = CELL; d <= Math.abs(distance); d += CELL) {
+    const lx = start + Math.sign(distance) * d - roof.x;
+    if (!play.onSnow(roof, lx, y, true)) continue;
+    taken += roof.scoop(lx - 6, lx + 6, frac, Infinity, u => play.snowVisible(roof, u, y));
+  }
+  return taken;
+}
+
+test('同轨迹快扫的单笔取雪量至少为原版的 95%，重叠采样可继续取雪', () => {
+  for (const win of [false, true]) for (const depth of [12, 40, 80]) for (const speed of [400, 750, 1200, 1800]) {
+    for (const fps of [15, 60, 120]) for (const dir of [-1, 1]) for (const above of [5, depth / 2, depth - 1]) {
+      const ref = rink(win), { play, stroke, roof, p, mass, verify } = rink(win);
+      roof.h.fill(depth);
+      ref.roof.h.fill(depth);
+      const start = dir > 0 ? 200 : 1200, y = roof.y - above;
+      const frames = Math.ceil(500 * fps / speed), distance = dir * speed * frames / fps;
+      const before = mass(), expected = originalSweep(ref, start, distance, speed, y);
+      for (let i = 0; i <= frames; i++) {
+        stroke.sample({ x: start + dir * speed * i / fps, y }, 1 / fps, play, p);
       }
+      const taken = before - mass();
+      const label = JSON.stringify({ win, depth, speed, fps, dir, above, expected, taken });
+      assert.ok(expected > 0 && taken >= 0.95 * expected, label);
+      assert.ok(p.counts[T.CLUMP] && p.counts[T.POWDER], label);
+      assert.equal(play.stacks.length, 0, label);
+      verify(before, label);
+    }
+  }
+});
+
+test('厚雪快扫一到两笔露出窗沿，碎雪落地和坡面沉降后仍可见', () => {
+  for (const depth of [40, 80]) for (const [speed, above, passes] of [
+    [1500, depth - 1, 1], [1500, depth / 2, 1], [1000, 5, 2],
+  ]) {
+    const { play, stroke, roof, p } = rink(true);
+    roof.maxH = depth;
+    roof.h.fill(depth);
+    const dt = 1 / 60, frames = Math.round(600 / speed / dt);
+    const step = pos => {
+      stroke.sample(pos, dt, play, p);
+      p.step(dt, { W: play.width, H: play.height, wind: 0, ledges: play.ledges });
+      roof.relax(dt, () => {});
     };
-    pass(1);
-    const cut = h - Math.min(...roof.h);
-    assert.ok(cut >= 4 && cut <= 8, JSON.stringify({ h, fps, depth, cut }));
-    assert.ok(roof.h.slice(90, 370).every(y => Math.abs(h - y - cut) < 0.1));
-    assert.ok(roof.h[78] < h && roof.h[78] > h - cut);
-    const airborne = p.mass.slice(0, p.n).reduce((sum, m) => sum + m, 0);
-    assert.ok(airborne > 0 && airborne <= before - mass());
-    pass(-1);
-    assert.equal(h - Math.min(...roof.h), cut);
-    stroke.reset();
-    pass(1);
-    assert.ok(Math.abs(h - Math.min(...roof.h) - 2 * cut) < 0.1);
-    verify(before);
+    for (let pass = 0; pass < passes; pass++) {
+      for (let i = 0; i <= frames; i++) {
+        const x = pass ? 900 - i * speed * dt : 300 + i * speed * dt;
+        step({ x, y: roof.y - above });
+      }
+      for (let i = 0; i < 60; i++) step(null);
+    }
+    // 两端保留自然坡面，检查扫过区域中间 400 DIP 的每一列。
+    const cleared = roof.h.slice((400 - roof.x) / CELL, (800 - roof.x) / CELL);
+    assert.ok(Math.max(...cleared) < 0.3, JSON.stringify({ depth, speed, above, peak: Math.max(...cleared) }));
+    assert.equal(p.counts[T.CLUMP], 0);
+  }
+});
+
+test('只有快扫碎雪落地扬粉而不回填，普通雪团仍按质量堆积', () => {
+  const { play, roof, p, move, mass } = rink(true);
+  const land = () => {
+    for (let i = 0; i < 60 && p.counts[T.CLUMP]; i++) {
+      p.step(1 / 60, { W: play.width, H: play.height, wind: 0, ledges: play.ledges });
+    }
+    assert.equal(p.counts[T.CLUMP], 0);
+  };
+  move(300, 1 / 60);
+  move(500, 0.1);
+  const swept = mass(), powder = p.counts[T.POWDER];
+  assert.ok(p.counts[T.CLUMP] > 0 && powder > 0);
+  for (let i = 0; i < p.n; i++) if (p.type[i] === T.CLUMP) assert.equal(p.mass[i], 0);
+  land();
+  assert.ok(p.counts[T.POWDER] > powder);
+  assert.equal(mass(), swept);
+
+  p.clump(900, roof.y - 40, 0, 0, 8);
+  land();
+  assert.ok(Math.abs(mass() - swept - 8) < 1e-4);
+});
+
+test('扫过前窗两侧时，重叠笔刷不能挖掉遮挡内的雪柱', () => {
+  const { play, roof, move } = rink(true);
+  roof.z = 1;
+  play.ledges.windows.unshift({ id: 2, x: 500, y: 330, w: 100, h: 200, z: 0 });
+  roof.h.fill(40);
+  for (let i = 0; i <= 20; i++) move(300 + i * 25, 1 / 60);
+  const first = (500 - roof.x) / CELL, last = (600 - roof.x) / CELL;
+  assert.ok(roof.h[first - 1] < 40 && roof.h[last + 1] < 40);
+  assert.ok(roof.h.slice(first, last + 1).every(h => h === 40));
+});
+
+test('在 Dock 顶两端收笔时，笔刷不跨台阶取雪', () => {
+  for (const dir of [-1, 1]) {
+    const { play, roof, stroke, p } = rink();
+    roof.setGeometry(roof.w, 0, null, { start: 500, end: 900, drop: -60 });
+    roof.h.fill(100);
+    for (let i = 0; i <= 8; i++) {
+      stroke.sample({ x: 700 + dir * i * 24.5, y: 730 }, 1 / 60, play, p);
+    }
+    const { first, last } = roof.spans[1];
+    assert.ok(roof.h[dir > 0 ? last : first] < 100);
+    assert.ok(roof.h.slice(0, first).every(h => h === 100));
+    assert.ok(roof.h.slice(last + 1).every(h => h === 100));
   }
 });

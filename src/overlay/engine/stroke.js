@@ -2,7 +2,7 @@ import { CELL } from './roofs.js';
 
 const DEAD = 18, SWEEP = 380, EXIT_SWEEP = 310;
 const STRIDE = CELL;
-const SKIM_DEPTH = 6, BRUSH_RADIUS = 15;
+const SWEEP_RADIUS = 6, SWEEP_LOOKAHEAD = 15;
 const START = 22;
 const WINDOW = 0.1, MAX_SAMPLES = 32;
 const IDLE = 1 / DEAD;
@@ -60,7 +60,7 @@ export class Stroke {
 
   stop() {
     this.run = null;
-    this.brush = null;
+    this.sweepRoof = null;
     this.carry = 0;
   }
 
@@ -171,30 +171,7 @@ export class Stroke {
     this.starting = false;
   }
 
-  skim(roof, lx, y, scene) {
-    this.brush ??= new Map();
-    let columns = this.brush.get(roof);
-    if (!columns) this.brush.set(roof, columns = new Map());
-    const span = roof.spanAt(lx);
-    const first = Math.max(span.first, Math.ceil((lx - BRUSH_RADIUS) / CELL));
-    const last = Math.min(span.last, Math.floor((lx + BRUSH_RADIUS) / CELL));
-    let mass = 0;
-    for (let i = first; i <= last; i++) {
-      const x = roof.colX(i);
-      const t = Math.min(1, (BRUSH_RADIUS - Math.abs(x - lx)) / (BRUSH_RADIUS - CELL));
-      const depth = SKIM_DEPTH * t * t * (3 - 2 * t);
-      const column = columns.get(i);
-      if (depth <= (column?.depth ?? 0) || !scene.snowVisible(roof, x, y)) continue;
-      // 一笔只取笔刷覆盖最深的那一层。沉降或折返不会刷新已取过的额度。
-      const start = column?.start ?? roof.h[i];
-      const cut = Math.min(depth - (column?.depth ?? 0), roof.h[i] - start + depth);
-      if (cut > 0) mass += roof.scoop(x, x, 1, cut * CELL);
-      columns.set(i, { start, depth });
-    }
-    return mass;
-  }
-
-  paint({ prev, cur, length }, fast, scene, particles) {
+  paint({ prev, cur, dt, length }, fast, scene, particles) {
     const dx = cur.x - prev.x, dy = cur.y - prev.y;
     const speed = Math.hypot(cur.vx, cur.vy);
     const horizontal = Math.abs(dx) >= 1.6 * Math.abs(dy);
@@ -207,19 +184,31 @@ export class Stroke {
     const span = fast ? length : Math.abs(dx);
     // 对极长的指针跳变限制采样总数，正常移动每个雪柱取样一次。
     const stride = Math.max(STRIDE, span / 2048);
+    // 同一笔的相邻采样重叠时，继续按速度取走剩余积雪。
+    const frac = fast ? Math.min(0.75, Math.max(0.045, (Math.max(speed, length / dt) - EXIT_SWEEP) / 1550)) : 0;
     const roofs = [scene.ledges.ground, ...scene.ledges.list];
     for (let d = stride - this.carry; d <= span + 1e-7; d += stride) {
       const x = prev.x + dx * d / span, y = prev.y + dy * d / span;
-      const roof = roofs.find(r => scene.onSnow(r, x - r.x, y, fast));
+      let roof = roofs.find(r => scene.onSnow(r, x - r.x, y, fast));
+      if (fast && !roof && this.sweepRoof && dir && roofs.includes(this.sweepRoof)) {
+        // 前一采样和坡面沉降会拉低指针下的雪。只用前方未塌的雪判断是否接续，取雪仍限于指针两侧。
+        const r = this.sweepRoof, lx = x - r.x;
+        const edge = lx + dir * SWEEP_LOOKAHEAD;
+        if (lx >= 0 && lx <= r.w && r.spanAt(lx) === r.spanAt(edge) &&
+            scene.onSnow(r, edge, y, true) && scene.snowVisible(r, lx, y)) roof = r;
+      }
+      if (fast) this.sweepRoof = roof;
       if (!roof) { this.run = null; continue; }
       const lx = x - roof.x;
       if (fast) {
         const sy = roof.surfaceY(lx);
-        const m = this.skim(roof, lx, y, scene);
+        const lane = roof.spanAt(lx);
+        const m = roof.scoop(lx - SWEEP_RADIUS, lx + SWEEP_RADIUS, frac, Infinity,
+          u => roof.spanAt(u) === lane && scene.snowVisible(roof, u, y));
         if (m > 0.3) {
-          // 大部分化为不回填的雪粉，小团沿手势低抛，避免整笔雪都堆到末端。
+          // 低抛的碎雪落地时散成雪粉，不回填刚扫开的区域。
           const vx = Math.max(-165, Math.min(165, cur.vx * 0.2));
-          particles.clump(x, sy - 2, vx, -105, m * 0.25, 0);
+          particles.clump(x, sy - 2, vx, -105, m * 0.25, 0, false);
           particles.powder(x, sy - 2, vx * 0.7, -55, 65, 1, 0);
         }
         continue;
