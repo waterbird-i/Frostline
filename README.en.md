@@ -60,6 +60,14 @@ Even on a bare desktop, you can grab the black-and-white dodo by the face and li
 
 </details>
 
+## Automatic updates
+
+Starting with 0.3.1, Xueqi checks this repository's latest release about a minute after launch and every 6 hours after that. When a newer version is out, it downloads the matching package in the background, verifies it against the release's SHA256SUMS, and installs it when you quit. To check right away, click 「检查更新」 (Check for updates) at the bottom of the panel, or right-click the snowflake and choose 「检查更新…」. Once the download finishes, click 「重启并更新」 (Restart and update) to switch over now. To stop background downloads, turn off 「设置 → 自动更新」 (Settings → Automatic updates).
+
+- On a Mac, the new app's bundle ID, version and signature are checked before it replaces the old one. If the app's folder isn't writable, for example when running straight from the DMG, Xueqi only points you to the download page.
+- On Windows, the installer build runs the new installer after quitting, and the portable build replaces its own executable.
+- 0.3.0 and earlier have no updater. Install 0.3.1 manually once.
+
 ## Run from source
 
 Run or build Xueqi from this repository. The upstream author’s installers, store release, and Homebrew package are for the original Frostline.
@@ -85,7 +93,7 @@ open "dist-v2/mac-arm64/雪栖.app"
 | Command | Purpose |
 | --- | --- |
 | `npm run prep:cross` | Install Koffi’s native dependencies before building for another architecture or operating system. |
-| `npm run dist:mac` | Build DMGs for Apple silicon and Intel on a Mac. |
+| `npm run dist:mac` | Build DMGs and ZIPs for Apple silicon and Intel on a Mac. The ZIPs feed in-app updates. |
 | `npm run dist:win` | Build a Windows x64 installer and a portable executable. Running this on Windows is recommended. |
 
 These commands write to `dist-v2/` and do not publish the builds. Mac builds use a local ad hoc signature and have not been notarized by Apple.

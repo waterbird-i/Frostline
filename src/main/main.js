@@ -8,6 +8,7 @@ const { measureDock } = require('./dock');
 const { Store } = require('./store');
 const DEFAULTS = require('../shared/defaults');
 const { FolderCustomizer } = require('./folders');
+const { createUpdater } = require('./updater');
 
 const isMac = process.platform === 'darwin';
 const isWin = process.platform === 'win32';
@@ -25,7 +26,7 @@ app.commandLine.appendSwitch('disable-background-timer-throttling');
 if (isWin) app.setAppUserModelId('io.github.waterbird-i.xueqi');
 if (isMac && app.dock) app.dock.hide();
 
-let settings, state, folders;
+let settings, state, folders, updater;
 let tray = null;
 let panel = null;
 let panelVisibleSince = 0;
@@ -256,6 +257,15 @@ function action(name, arg) {
     case 'wake':
       wake();
       break;
+    case 'update-check':
+      updater.check(true);
+      break;
+    case 'update-install':
+      if (updater.restart()) { quitting = true; app.quit(); }
+      break;
+    case 'update-page':
+      updater.openPage();
+      break;
     default:
       break;
   }
@@ -392,9 +402,18 @@ function updateTrayMenu() {
       },
     { label: '开启降雪', type: 'checkbox', checked: settings.get('enabled'), click: (i) => applySetting('enabled', i.checked) },
     { type: 'separator' },
+    updateMenuItem(),
     { label: '退出雪栖', click: () => { quitting = true; app.quit(); } },
   ]);
   tray._menu = menu;
+}
+
+function updateMenuItem() {
+  const u = updater ? updater.status() : { phase: 'idle' };
+  if (u.phase === 'ready') return { label: `重启并更新到 v${u.version}`, click: () => action('update-install') };
+  if (u.phase === 'manual' && u.version) return { label: `下载新版本 v${u.version}…`, click: () => action('update-page') };
+  if (u.phase === 'downloading') return { label: `正在下载 v${u.version}…`, enabled: false };
+  return { label: '检查更新…', enabled: u.phase !== 'checking', click: () => { showPanel(); action('update-check'); } };
 }
 
 function createTray() {
@@ -475,7 +494,7 @@ function registerIpc() {
     if (o && !isActive()) o.win.hide();
   });
 
-  ipcMain.handle('panel:get', () => ({ settings: settings.all(), runtime: runtimeState(), platform: process.platform, version: app.getVersion() }));
+  ipcMain.handle('panel:get', () => ({ settings: settings.all(), runtime: runtimeState(), platform: process.platform, version: app.getVersion(), update: updater.status() }));
   ipcMain.handle('panel:stats', () => {
     let area = 0, maxDepth = 0, fps = 0, n = 0, flakes = 0, plows = 0;
     for (const o of overlays.values()) {
@@ -564,6 +583,10 @@ app.whenReady().then(() => {
   if (saved !== character(saved)) settings.set('dodoCharacter', character(saved));
   state = new Store(path.join(userData, 'state.json'), { snoozedUntil: 0, nextPlowAt: 0, firstRun: true, folders: {} });
   folders = new FolderCustomizer(userData, state);
+  updater = createUpdater({
+    enabled: () => settings.get('autoUpdate') !== false,
+    onChange: (u) => { send(panel, 'panel:update', u); updateTrayMenu(); },
+  });
 
   // 仅在 macOS 保留应用菜单和退出快捷键，托盘菜单在两端通用。
   Menu.setApplicationMenu(isMac ? Menu.buildFromTemplate([{
@@ -591,6 +614,7 @@ app.whenReady().then(() => {
   }
 
   setInterval(tick, 1000);
+  updater.start();
   if (DEV) devRemote();
   setInterval(idleTick, 1500);
 
@@ -601,6 +625,7 @@ app.whenReady().then(() => {
 });
 
 app.on('second-instance', showPanel);
+app.on('will-quit', () => { updater?.finish(); });
 app.on('window-all-closed', (e) => { if (!quitting) e.preventDefault(); });
 app.on('before-quit', (event) => {
   quitting = true;

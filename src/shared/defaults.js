@@ -17,4 +17,5 @@ module.exports = {
   shakeToShed: true,       // dragging/shaking a window shakes its snow off
   quality: process.platform === 'win32' ? 'balanced' : 'high', // high | balanced | battery
   launchAtLogin: false,
+  autoUpdate: true,       // 后台检查并下载新版本，退出时安装
 };
