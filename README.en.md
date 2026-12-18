@@ -20,7 +20,9 @@ The app’s interface is in Simplified Chinese. English translations are in pare
 
 Wait for snow to settle on a window ledge or along the bottom of the screen. For a head start, open 「天气」 (Weather) and click 「来场暴风雪」 (Start a blizzard). The plows set off a few seconds after the storm ends.
 
-**Glide the pointer slowly across the snow in a horizontal line. No clicking needed.** The ball grows as it rolls, leaving thinner snow behind. A quick swipe brushes the snow aside.
+**Glide the pointer slowly across the snow in a horizontal line. No clicking needed.** The ball grows as it rolls, leaving thinner snow behind.
+
+Swipe quickly to uncover part of the screen. One swipe can clear a thin layer or remove up to about 60% of a deep drift, leaving gentle slopes at both ends. Pause briefly, then swipe again to clear more.
 
 ![Left to right, a dashed blue ring appears around a snowball under the pointer, the third ball hovers over its drop target, and the finished snowman wears a hat and scarf.](docs/stacking.webp)
 

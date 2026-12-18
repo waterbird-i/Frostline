@@ -1,8 +1,9 @@
 import { CELL } from './roofs.js';
+import { Sweep, continuesSweep } from './sweep.js';
 
 const DEAD = 18, SWEEP = 380, EXIT_SWEEP = 310;
 const STRIDE = CELL;
-const SWEEP_RADIUS = 6, SWEEP_LOOKAHEAD = 15;
+const SWEEP_SCALE = 1550, SWEEP_LOW = 0.045, SWEEP_HIGH = 0.75;
 const START = 22;
 const WINDOW = 0.1, MAX_SAMPLES = 32;
 const IDLE = 1 / DEAD;
@@ -61,6 +62,7 @@ export class Stroke {
   stop() {
     this.run = null;
     this.sweepRoof = null;
+    this.sweeps = null;
     this.carry = 0;
   }
 
@@ -184,33 +186,21 @@ export class Stroke {
     const span = fast ? length : Math.abs(dx);
     // 对极长的指针跳变限制采样总数，正常移动每个雪柱取样一次。
     const stride = Math.max(STRIDE, span / 2048);
-    // 同一笔的相邻采样重叠时，继续按速度取走剩余积雪。
-    const frac = fast ? Math.min(0.75, Math.max(0.045, (Math.max(speed, length / dt) - EXIT_SWEEP) / 1550)) : 0;
+    const frac = fast ? Math.min(SWEEP_HIGH, Math.max(SWEEP_LOW, (Math.max(speed, length / dt) - EXIT_SWEEP) / SWEEP_SCALE)) : 0;
     const roofs = [scene.ledges.ground, ...scene.ledges.list];
+    if (fast) this.sweeps ??= new Map(roofs.map(r => [r, new Sweep(r)]));
     for (let d = stride - this.carry; d <= span + 1e-7; d += stride) {
       const x = prev.x + dx * d / span, y = prev.y + dy * d / span;
       let roof = roofs.find(r => scene.onSnow(r, x - r.x, y, fast));
-      if (fast && !roof && this.sweepRoof && dir && roofs.includes(this.sweepRoof)) {
-        // 前一采样和坡面沉降会拉低指针下的雪。只用前方未塌的雪判断是否接续，取雪仍限于指针两侧。
-        const r = this.sweepRoof, lx = x - r.x;
-        const edge = lx + dir * SWEEP_LOOKAHEAD;
-        if (lx >= 0 && lx <= r.w && r.spanAt(lx) === r.spanAt(edge) &&
-            scene.onSnow(r, edge, y, true) && scene.snowVisible(r, lx, y)) roof = r;
-      }
+      if (fast && !roof && this.sweepRoof && roofs.includes(this.sweepRoof) &&
+          continuesSweep(this.sweepRoof, x, y, dir, scene)) roof = this.sweepRoof;
       if (fast) this.sweepRoof = roof;
       if (!roof) { this.run = null; continue; }
       const lx = x - roof.x;
       if (fast) {
-        const sy = roof.surfaceY(lx);
-        const lane = roof.spanAt(lx);
-        const m = roof.scoop(lx - SWEEP_RADIUS, lx + SWEEP_RADIUS, frac, Infinity,
-          u => roof.spanAt(u) === lane && scene.snowVisible(roof, u, y));
-        if (m > 0.3) {
-          // 低抛的碎雪落地时散成雪粉，不回填刚扫开的区域。
-          const vx = Math.max(-165, Math.min(165, cur.vx * 0.2));
-          particles.clump(x, sy - 2, vx, -105, m * 0.25, 0, false);
-          particles.powder(x, sy - 2, vx * 0.7, -55, 65, 1, 0);
-        }
+        let sweep = this.sweeps.get(roof);
+        if (!sweep) this.sweeps.set(roof, sweep = new Sweep(roof));
+        sweep.touch(roof, lx, y, frac, scene);
         continue;
       }
       if (this.run?.roof !== roof) this.run = { roof, dir, level: cur.y, distance: 0, stack: null };
@@ -219,6 +209,10 @@ export class Stroke {
       // 踢回后，同一笔余下的采样不能重新捞起飞行中的球或另造一颗。
       if (run.stack?.fall?.kick) run.sent = true;
       if (!run.sent && run.distance >= START) run.stack = scene.roll(roof, lx, dir, run.stack, y);
+    }
+    if (fast) {
+      const vx = Math.max(-165, Math.min(165, cur.vx * 0.2));
+      for (const roof of roofs) this.sweeps.get(roof)?.apply(roof, scene, particles, vx);
     }
     if (this.run && horizontal) this.run.level = cur.y;
     this.carry = (span + this.carry + 1e-7) % stride;
